@@ -37,7 +37,7 @@ jobs:
     container:
       # The latest release, as a user following the quick start would install. A pinned version
       # stops working once the server stops accepting it.
-      image: quay.io/appvia-wayfinder/wftoolbox:latest
+      image: public.ecr.aws/appvia-wayfinder/wftoolbox:latest
     env:
       WAYFINDER_SERVER: ${{ vars.WAYFINDER_SERVER }}
       WAYFINDER_TENANT: ${{ vars.WAYFINDER_TENANT }}
