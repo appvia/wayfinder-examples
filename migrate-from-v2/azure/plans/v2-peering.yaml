@@ -7,7 +7,9 @@ spec:
   cloud: azure
   # A private hub-spoke cluster has one v2 Peering: v2 created the spoke side,
   # and the hub side lives with the hub network. This plan adopts the spoke
-  # side; in fresh_create mode it builds one as v2 did, for testing.
+  # side; in fresh_create mode it builds one as v2 did, for testing. Where the
+  # peering was made by hand instead, set enabled false: the plan then manages
+  # nothing.
   resourceType: dependency
   category: networking
   description: >-
@@ -40,6 +42,8 @@ spec:
         peering connection name. Take it from the exported v2 Peering resource;
         the example value is a placeholder.
       type: string
+      defaultValue: ""
+      optional: true
     - name: use_remote_gateways
       description: >-
         Whether the spoke peering uses the hub's gateway (v2
@@ -48,6 +52,13 @@ spec:
         peering exactly, or the first plan will show changes.
       type: bool
       defaultValue: false
+    - name: enabled
+      description: >-
+        Manage the spoke side of the peering. Set false where the peering was
+        made outside v2, so it stays outside Wayfinder too; the plan then
+        manages nothing and peering_name is not needed.
+      type: bool
+      defaultValue: true
     - name: import_existing
       description: >-
         When true, emit the import block adopting the live peering into state. Set
@@ -82,6 +93,7 @@ spec:
     files:
       - name: peering.tf
         template: |
+          ${{- if .Inputs.enabled }}
           # ---------------------------------------------------------------------------
           # Inputs -> locals. No opaque cloud IDs are passed in; the remote vnet ID is
           # discovered from the live peering (see remote_virtual_network_id below).
@@ -132,6 +144,13 @@ spec:
           data "azurerm_virtual_network" "this" {
             name                = local.network_name
             resource_group_name = local.resource_group_name
+
+            lifecycle {
+              precondition {
+                condition     = local.peering_name != ""
+                error_message = "peering_name is empty: give the v2 Peering's name, or set enabled false if the peering was made outside v2."
+              }
+            }
           }
 
           # ---------------------------------------------------------------------------
@@ -170,14 +189,26 @@ spec:
             to       = azurerm_virtual_network_peering.this
             id       = each.value
           }
+          ${{- else }}
+          # enabled is false: the peering stays outside Wayfinder, and this plan
+          # manages nothing.
+          ${{- end }}
       - name: outputs.tf
         template: |
           output "peering_id" {
-            description = "The adopted virtual network peering ARM ID."
+            description = "The adopted virtual network peering ARM ID, empty when enabled is false."
+          ${{- if .Inputs.enabled }}
             value       = azurerm_virtual_network_peering.this.id
+          ${{- else }}
+            value       = ""
+          ${{- end }}
           }
 
           output "remote_virtual_network_id" {
-            description = "The discovered remote (hub) virtual network ARM ID the spoke peers with."
+            description = "The discovered remote (hub) virtual network ARM ID the spoke peers with, empty when enabled is false."
+          ${{- if .Inputs.enabled }}
             value       = local.remote_virtual_network_id
+          ${{- else }}
+            value       = ""
+          ${{- end }}
           }

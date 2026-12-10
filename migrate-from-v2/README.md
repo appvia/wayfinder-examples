@@ -58,8 +58,9 @@ From your v2 objects (`wf get` in v2, or your v2 configuration repository):
 | Cluster name | Cluster `spec.cloudResourceName` | `--env-var CLUSTER_NAME` |
 | Location | ClusterNetwork `spec.location` | `--env-var LOCATION` |
 | Node CIDR | ClusterNetwork `spec.ipv4.cidrBlocks`, the `node` block | `--env-var NODE_CIDR` |
-| Peering name | The v2 Peering for the network | `--env-var PEERING_NAME` |
 | Kubernetes version | ClusterPlan `spec.cluster.kubernetesVersion`, e.g. `1.32` | `--env-var K8S_VERSION` |
+| Peering name | The v2 Peering for the network | stack variable `v2MigrationPeeringName` |
+| Service CIDR | ClusterPlan `spec.network.aksServicesNetwork` (default `172.16.0.0/16` here) | stack variable `v2MigrationServiceCidr` |
 | Routes | ClusterNetwork `spec.routes` | stack variable `v2MigrationRoutes` |
 | DNS servers | ClusterNetwork `spec.providerDetails.azure.dnsResolverIPAddresses` | stack variable `v2MigrationDnsResolverIps` |
 | Node pools | Cluster `spec.nodePools` | stack variable `v2MigrationNodePools` |
@@ -69,6 +70,22 @@ From your v2 objects (`wf get` in v2, or your v2 configuration repository):
 
 v2's default for `cloudResourceName` changed over time, so take each name from the object rather
 than deriving it.
+
+**Check against Azure, not only against v2.** A cluster can drift from its v2 objects, and the gate
+shows any difference as a change. In particular, read the service CIDR and SKU tier from the cluster
+itself:
+
+```bash
+az aks show -g <cluster resource group> -n <cluster name> \
+  --query '{serviceCidr:networkProfile.serviceCidr, sku:sku.tier}'
+```
+
+A wrong service CIDR makes the plan replace the cluster: reject it and set the live value.
+
+**A peering made outside v2.** If the network's v2 Peering is only a placeholder (it owns no Azure
+resources, for example because it is paused) and the peering in Azure was made by hand, leave it
+outside Wayfinder: set `v2MigrationManagePeering` to `false`, and the peering component manages
+nothing.
 
 Node pools are keyed by the pool's name in Azure, with `machine_type`, `disk_size`, `max_pods`,
 `mode` (`system` or `user`), `autoscaling` with `min_count` and `max_count` (or `size` for a fixed
@@ -91,11 +108,12 @@ wf set var v2MigrationDnsResolverIps -w $WS -e $ENV -i $INSTANCE --value '["10.1
 wf set var v2MigrationNodePools -w $WS -e $ENV -i $INSTANCE --value \
   '{"pool1": {"machine_type": "Standard_D4s_v5", "disk_size": 30, "max_pods": 50, "mode": "system", "autoscaling": true, "min_count": 2, "max_count": 5, "zones": ["1", "2", "3"]}}'
 wf set var v2MigrationDefaultPoolName -w $WS -e $ENV -i $INSTANCE --value pool1
+wf set var v2MigrationPeeringName -w $WS -e $ENV -i $INSTANCE --value <v2 Peering name>
 
 cd migrate-from-v2/azure
 wf up -i $INSTANCE -w $WS -e $ENV --identity $WS/<identity> --region <location> --require-approval \
   --env-var NETWORK_NAME=... --env-var CLUSTER_NAME=... --env-var LOCATION=... \
-  --env-var NODE_CIDR=... --env-var PEERING_NAME=... --env-var K8S_VERSION=...
+  --env-var NODE_CIDR=... --env-var K8S_VERSION=...
 ```
 
 At each gate, approve or reject from another terminal:
@@ -144,8 +162,12 @@ rehearsal still proves the same thing.
   system-assigned identity with Network Contributor on the cluster's resource group.
 - The private cluster's public FQDN, which resolves to the private API address. Terraform's default
   would remove it.
-- Settings v2 left to AKS: the default pool's upgrade settings, and the node count of an autoscaled
-  pool, which the cluster autoscaler owns.
+- Settings v2 left to AKS or Azure, which the plans adopt as they are and do not change: the
+  default pool's upgrade settings; every pool's OS disk type; the node count of an autoscaled pool,
+  which the cluster autoscaler owns; and the subnet's network policies.
+- Add-ons enabled outside v2, often by Azure Policy: Azure Policy itself, Microsoft Defender and
+  Container Insights. The plans leave them as they are; to manage one through Wayfinder later,
+  remove it from the cluster plan's `ignore_changes` and set it.
 
 ### Not covered
 
