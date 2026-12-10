@@ -1,0 +1,358 @@
+apiVersion: cloudresources/v3
+kind: CloudResourcePlan
+metadata:
+  name: v2-migration-azure-network
+  version: 1.0.0
+spec:
+  cloud: azure
+  resourceType: dependency
+  category: networking
+  description: >-
+    Adopts a Wayfinder v2 ClusterNetwork (Azure resource group, virtual network,
+    aks-nodes subnet, and the route table and association for user-defined
+    routing) so Wayfinder manages it with Terraform. Data sources discover every
+    cloud ID from v2's naming conventions, and import blocks adopt each resource
+    in place, so the first plan shows no changes. Covers the hub-spoke,
+    userDefinedRouting topology only: no NAT gateways, NSGs, public IPs or
+    service endpoints, because v2 never creates those at the network tier. With
+    fresh_create=true it instead builds new v2-shaped infrastructure in an empty
+    subscription (no discovery, no imports). See this example's README.md.
+  inputs:
+    - name: network_name
+      description: >-
+        The v2 ClusterNetwork cloudResourceName (webhook default
+        <workspace>-<network>). This is the virtual network name verbatim (NOT
+        wf-prefixed) and the root of every derived name and discovery lookup.
+      type: string
+    - name: location
+      description: >-
+        The v2 ClusterNetwork spec.location (e.g. uksouth). Sets the resource
+        group and virtual network location and feeds the derived resource group
+        name.
+      type: string
+    - name: node_cidr
+      description: >-
+        The single node-network CIDR (v2 spec.ipv4.cidrBlocks entry of type
+        node). v2 sets it as BOTH the vnet address_space and the full aks-nodes
+        subnet address_prefixes (no carve-up on Azure). Pod/service CIDRs are
+        virtual on Azure and are NOT part of the vnet address space.
+      type: string
+    - name: dns_resolver_ips
+      description: >-
+        Custom DNS servers on the vnet (v2
+        spec.providerDetails.azure.dnsResolverIPAddresses). Empty list leaves the
+        vnet on Azure-provided DNS. For example ["10.0.2.4"].
+      type: list(string)
+      defaultValue: []
+    - name: routes
+      description: >-
+        Routes on the <network_name>-routetable, transcribed from v2 spec.routes.
+        v2 creates the route table and subnet association only when routes are
+        present, and a userDefinedRouting network always has at least one, for
+        example: name "default", cidr_block 10.0.0.0/8, next_hop_type
+        VirtualAppliance, next_hop_ip 10.1.0.4. Each entry: name (string), cidr_block (string), next_hop_type (string,
+        e.g. VirtualAppliance), next_hop_ip (string; only applied when
+        next_hop_type is VirtualAppliance, ignored otherwise).
+      type: json
+      schema: |
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "cidr_block", "next_hop_type"],
+            "properties": {
+              "name": {"type": "string"},
+              "cidr_block": {"type": "string"},
+              "next_hop_type": {"type": "string"},
+              "next_hop_ip": {"type": "string"}
+            }
+          }
+        }
+    - name: resource_group_name
+      description: >-
+        Optional override of the resource group name (v2
+        spec.providerDetails.azure.resourceGroup). Leave empty to use v2's default
+        derivation wf-<network_name>-<location>.
+      type: string
+      defaultValue: ""
+      optional: true
+    - name: import_existing
+      description: >-
+        When true, emit import blocks adopting the live resources into state. Set
+        false for post-adoption plan runs once the state owns the infra (live
+        discovery and tag harvesting continue — the resources exist and are
+        managed). Mutually exclusive with fresh_create.
+      type: bool
+      defaultValue: true
+    - name: fresh_create
+      description: >-
+        Build brand-new infrastructure from this plan instead of adopting
+        v2-built resources: no discovery data sources are rendered (so the plan
+        works against an empty subscription) and no wayfinder-* tags are applied
+        (they are v2 bookkeeping, harvested only during adoption). Requires
+        import_existing=false (enforced by a precondition). Default false =
+        adoption / post-adoption behaviour.
+      type: bool
+      defaultValue: false
+  outputs:
+    - name: resource_group_name
+      description: The adopted network resource group name.
+      type: string
+    - name: vnet_id
+      description: The adopted virtual network ARM ID.
+      type: string
+    - name: vnet_name
+      description: The virtual network name (equals network_name).
+      type: string
+    - name: subnet_id
+      description: The aks-nodes subnet ARM ID (the cluster tier's node subnet).
+      type: string
+    - name: route_table_id
+      description: The <network_name>-routetable ARM ID.
+      type: string
+  terraform:
+    files:
+      - name: network.tf
+        template: |
+          # ---------------------------------------------------------------------------
+          # Inputs -> locals. Every value is human-legible; no opaque cloud IDs (ARM
+          # IDs, subscription IDs) are ever passed in. All ARM IDs are discovered by
+          # the data sources below from v2's naming conventions.
+          # ---------------------------------------------------------------------------
+          locals {
+            network_name                 = ${{ .Inputs.network_name | quote }}
+            location                     = ${{ .Inputs.location | quote }}
+            node_cidr                    = ${{ .Inputs.node_cidr | quote }}
+            dns_resolver_ips             = ${{ toJson .Inputs.dns_resolver_ips }}
+            routes                       = ${{ toJson .Inputs.routes }}
+            import_existing              = ${{ .Inputs.import_existing }}
+            fresh_create                 = ${{ .Inputs.fresh_create }}
+            resource_group_name_override = ${{ .Inputs.resource_group_name | quote }}
+
+            # v2's default resource group name is wf-<network_name>-<location>. An
+            # explicit spec.providerDetails.azure.resourceGroup overrides it.
+            resource_group_name = local.resource_group_name_override != "" ? local.resource_group_name_override : "wf-${local.network_name}-${local.location}"
+
+            # Routes keyed by name for a stable for_each source.
+            routes_by_name = { for r in local.routes : r.name => r }
+
+          ${{- if .Inputs.fresh_create }}
+
+            # fresh_create: no wayfinder-* tags — they are v2 bookkeeping, harvested
+            # only when adopting v2-built resources.
+            wf_tags = {}
+          ${{- else }}
+
+            # v2's Wayfinder management tags, copied verbatim off the discovered vnet
+            # (the tag anchor). Filtered by the wayfinder- prefix rather than a fixed
+            # key set: v2 networks seen in practice carried wayfinder-cluster,
+            # -instance and -workspace but not wayfinder-stage, although a stage was
+            # set, so only a prefix filter round-trips them with no diff. v2 gives the resource group the same tag set, so it reuses the
+            # vnet's tags.
+            wf_tags = {
+              for k, v in data.azurerm_virtual_network.this.tags : k => v
+              if startswith(k, "wayfinder-")
+            }
+          ${{- end }}
+          }
+          ${{- if not .Inputs.fresh_create }}
+
+          # ---------------------------------------------------------------------------
+          # Discovery: every ARM ID comes from a data source keyed on v2's derived
+          # names (never an input). Not rendered under fresh_create — the plan then
+          # works against an empty subscription.
+          # ---------------------------------------------------------------------------
+          data "azurerm_resource_group" "this" {
+            name = local.resource_group_name
+          }
+
+          data "azurerm_virtual_network" "this" {
+            name                = local.network_name
+            resource_group_name = local.resource_group_name
+          }
+
+          data "azurerm_subnet" "this" {
+            name                 = "aks-nodes"
+            virtual_network_name = local.network_name
+            resource_group_name  = local.resource_group_name
+          }
+
+          data "azurerm_route_table" "this" {
+            name                = "${local.network_name}-routetable"
+            resource_group_name = local.resource_group_name
+          }
+          ${{- end }}
+
+          # ---------------------------------------------------------------------------
+          # Resource group. v2 tags it with the Wayfinder tags; location =
+          # spec.location.
+          # ---------------------------------------------------------------------------
+          resource "azurerm_resource_group" "this" {
+            name     = local.resource_group_name
+            location = local.location
+            tags     = local.wf_tags
+
+            lifecycle {
+              precondition {
+                condition     = !(local.import_existing && local.fresh_create)
+                error_message = "import_existing and fresh_create are mutually exclusive: adoption needs live discovery. Set fresh_create=false to adopt, or import_existing=false to build fresh."
+              }
+            }
+          }
+
+          # ---------------------------------------------------------------------------
+          # Virtual network. Name = cloudResourceName verbatim. address_space =
+          # node-network CIDRs only, because pod and service CIDRs are virtual on
+          # Azure. dns_servers come from dnsResolverIPAddresses (v2 set them as DHCP
+          # options). Wayfinder tags.
+          # ---------------------------------------------------------------------------
+          resource "azurerm_virtual_network" "this" {
+            name                = local.network_name
+            location            = local.location
+            resource_group_name = local.resource_group_name
+            address_space       = [local.node_cidr]
+            dns_servers         = local.dns_resolver_ips
+
+            tags = local.wf_tags
+          }
+
+          # ---------------------------------------------------------------------------
+          # Subnet. v2 always names it "aks-nodes"; address_prefixes = the full node
+          # CIDR, no longer halved. No service endpoints (v2 creates none) and no
+          # tags (Azure subnets are untagged).
+          # ---------------------------------------------------------------------------
+          resource "azurerm_subnet" "this" {
+            name                 = "aks-nodes"
+            resource_group_name  = local.resource_group_name
+            virtual_network_name = local.network_name
+            address_prefixes     = [local.node_cidr]
+          }
+      - name: routing.tf
+        template: |
+          # ---------------------------------------------------------------------------
+          # Route table + subnet association. v2 creates one route table named
+          # <network_name>-routetable, with no tags, and associates it with the
+          # aks-nodes subnet.
+          #
+          # Routes are STANDALONE azurerm_route resources below, NOT an inline
+          # "route" block, because an inline block makes the table manage its routes
+          # EXCLUSIVELY: every apply would delete any route managed OUTSIDE Wayfinder
+          # (BGP-propagated egress from the hub gateway, or a static route added by
+          # hand). Leaving out the route argument lets standalone routes sit
+          # alongside those. azurerm does not allow both styles on one table.
+          #
+          # bgp_route_propagation_enabled = true is set EXPLICITLY (v2 relied on the
+          # Azure default, which is also enabled; azurerm 4.x renamed the old
+          # disable_bgp_route_propagation = false to this). Private
+          # userDefinedRouting clusters reach the internet and Azure through routes
+          # propagated from a hub ExpressRoute/VPN gateway or Route Server that
+          # Wayfinder does not manage, so propagation stays ENABLED to keep that
+          # egress working through adoption and after.
+          #
+          # The table is always created, because a userDefinedRouting network always
+          # has a route; the routes input decides which routes it holds.
+          # ---------------------------------------------------------------------------
+          resource "azurerm_route_table" "this" {
+            name                          = "${local.network_name}-routetable"
+            location                      = local.location
+            resource_group_name           = local.resource_group_name
+            bgp_route_propagation_enabled = true
+          }
+
+          # Standalone routes. Wayfinder owns ONLY the routes in the routes input; any
+          # other route on the live table (propagated or externally-added static) is
+          # preserved, not managed.
+          resource "azurerm_route" "this" {
+            for_each = local.routes_by_name
+
+            name                = each.value.name
+            resource_group_name = local.resource_group_name
+            route_table_name    = azurerm_route_table.this.name
+            address_prefix      = each.value.cidr_block
+            next_hop_type       = each.value.next_hop_type
+            # next_hop_in_ip_address is only valid for VirtualAppliance next hops
+            # (v2 always sets it from routes[].target.azure.nextHopIP).
+            next_hop_in_ip_address = each.value.next_hop_type == "VirtualAppliance" ? each.value.next_hop_ip : null
+          }
+
+          resource "azurerm_subnet_route_table_association" "this" {
+            subnet_id      = azurerm_subnet.this.id
+            route_table_id = azurerm_route_table.this.id
+          }
+      - name: imports.tf
+        template: |
+          ${{- if not .Inputs.fresh_create }}
+          # ---------------------------------------------------------------------------
+          # Adoption. Every import ID comes from a data-source lookup (never an input),
+          # and every block is gated on import_existing via for_each so a post-adoption
+          # plan run disables them all at once. Requires OpenTofu 1.10+ (for_each on
+          # import blocks). Not rendered under fresh_create (nothing to adopt).
+          # ---------------------------------------------------------------------------
+          import {
+            for_each = local.import_existing ? { this = data.azurerm_resource_group.this.id } : {}
+            to       = azurerm_resource_group.this
+            id       = each.value
+          }
+
+          import {
+            for_each = local.import_existing ? { this = data.azurerm_virtual_network.this.id } : {}
+            to       = azurerm_virtual_network.this
+            id       = each.value
+          }
+
+          import {
+            for_each = local.import_existing ? { this = data.azurerm_subnet.this.id } : {}
+            to       = azurerm_subnet.this
+            id       = each.value
+          }
+
+          import {
+            for_each = local.import_existing ? { this = data.azurerm_route_table.this.id } : {}
+            to       = azurerm_route_table.this
+            id       = each.value
+          }
+
+          # Standalone routes. The azurerm_route import id is the route's ARM ID:
+          # <route-table-id>/routes/<route-name>. The live table already carries these
+          # exact routes so adopting them is zero-diff; any route NOT in the routes
+          # input is neither imported nor deleted (it stays live but unmanaged).
+          import {
+            for_each = local.import_existing ? local.routes_by_name : {}
+            to       = azurerm_route.this[each.key]
+            id       = "${data.azurerm_route_table.this.id}/routes/${each.value.name}"
+          }
+
+          # A subnet<->route-table association imports by the SUBNET's ARM ID.
+          import {
+            for_each = local.import_existing ? { this = data.azurerm_subnet.this.id } : {}
+            to       = azurerm_subnet_route_table_association.this
+            id       = each.value
+          }
+          ${{- end }}
+      - name: outputs.tf
+        template: |
+          output "resource_group_name" {
+            description = "The adopted network resource group name."
+            value       = azurerm_resource_group.this.name
+          }
+
+          output "vnet_id" {
+            description = "The adopted virtual network ARM ID."
+            value       = azurerm_virtual_network.this.id
+          }
+
+          output "vnet_name" {
+            description = "The virtual network name (equals network_name)."
+            value       = azurerm_virtual_network.this.name
+          }
+
+          output "subnet_id" {
+            description = "The aks-nodes subnet ARM ID (the cluster tier's node subnet)."
+            value       = azurerm_subnet.this.id
+          }
+
+          output "route_table_id" {
+            description = "The <network_name>-routetable ARM ID."
+            value       = azurerm_route_table.this.id
+          }

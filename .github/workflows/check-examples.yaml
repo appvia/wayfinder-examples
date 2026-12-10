@@ -10,7 +10,7 @@ name: Check examples against Wayfinder
 on:
   pull_request:
     branches: [main]
-    paths: ["quickstart/**", "workflows/**", "ci/**", ".github/workflows/check-examples.yaml"]
+    paths: ["quickstart/**", "workflows/**", "migrate-from-v2/**", "ci/**", ".github/workflows/check-examples.yaml"]
   # The server moves on without a change here (a field is dropped, or the oldest CLI it accepts goes
   # up), so check the examples on main every week as well.
   schedule:
