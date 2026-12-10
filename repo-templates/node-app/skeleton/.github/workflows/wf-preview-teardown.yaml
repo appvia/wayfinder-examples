@@ -23,7 +23,7 @@ jobs:
     name: Destroy preview instance
     runs-on: ubuntu-latest
     container:
-      image: ${{ vars.WF_TOOLBOX_IMAGE || 'quay.io/appvia-wayfinder/wftoolbox:latest' }}
+      image: ${{ vars.WF_TOOLBOX_IMAGE || 'public.ecr.aws/appvia-wayfinder/wftoolbox:latest' }}
     env:
       WAYFINDER_SERVER: ${{ vars.WF_SERVER }}
     steps:
