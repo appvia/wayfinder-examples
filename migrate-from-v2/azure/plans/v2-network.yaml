@@ -227,6 +227,17 @@ spec:
             resource_group_name  = local.resource_group_name
             virtual_network_name = local.network_name
             address_prefixes     = [local.node_cidr]
+
+            # v2 never set the subnet's network policies, so the plan adopts whatever
+            # is live. On an existing cluster's subnet they may differ from azurerm's
+            # defaults (private link service policies disabled, for example), and
+            # adopting must not change them.
+            lifecycle {
+              ignore_changes = [
+                private_endpoint_network_policies,
+                private_link_service_network_policies_enabled,
+              ]
+            }
           }
       - name: routing.tf
         template: |
