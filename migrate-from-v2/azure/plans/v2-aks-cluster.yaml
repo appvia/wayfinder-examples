@@ -1,0 +1,706 @@
+apiVersion: cloudresources/v3
+kind: CloudResourcePlan
+metadata:
+  name: v2-migration-azure-aks-cluster
+  version: 1.0.0
+spec:
+  cloud: azure
+  resourceType: runtime
+  category: compute
+  description: >-
+    Adopts a live AKS cluster that Wayfinder v2 built (cluster tier) so
+    Wayfinder manages it with Terraform, through OpenTofu import blocks, so the
+    first plan shows no changes. Renders HCL matching what v2 built from a
+    ClusterPlan + Cluster for a private cluster: a system-assigned identity,
+    userDefinedRouting egress, azure CNI/policy. Like v2, it supports any number
+    of differently shaped node pools: the default_pool_name entry becomes
+    azurerm's default_node_pool, every other entry a standalone
+    azurerm_kubernetes_cluster_node_pool. No opaque cloud id is ever an input:
+    every ARM id (cluster, subnet, role assignment) is discovered from v2's
+    naming conventions and live data sources. Pairs with the
+    v2-migration-azure-network plan (which owns the resource group, vnet,
+    subnet and route table); this plan reads them as data sources only. By
+    default it adopts, so the cluster must already exist. With
+    fresh_create=true it builds a new v2-shaped cluster instead (no discovery,
+    no imports); the network component must still run first, because it owns
+    the resource group and subnet.
+  inputs:
+    - name: cluster_name
+      description: >-
+        The v2 Cluster.spec.cloudResourceName (webhook default
+        <workspace>-<clustername>, but the naming varies with when the cluster
+        was built: a cluster called dev may be "ws-team-dev" or "team-dev"), so
+        it is always an explicit input, never derived. This is the AKS
+        managed-cluster name verbatim and roots the cluster resource group and
+        node resource group.
+      type: string
+      pattern: ^[a-z0-9][a-z0-9-]{0,98}[a-z0-9]$
+    - name: network_name
+      description: >-
+        The v2 ClusterNetwork.spec.cloudResourceName. Used to discover the
+        aks-nodes subnet (in resource group wf-<network_name>-<location>) that
+        the node pool attaches to. It may equal cluster_name, but it is a
+        separate input to match the network/cluster plan pairing and the general
+        v2 model.
+      type: string
+      pattern: ^[a-z0-9][a-z0-9-]{0,98}[a-z0-9]$
+    - name: location
+      description: >-
+        The v2 Cluster.spec.region (e.g. uksouth). Sets the cluster location and
+        feeds the derived cluster/network/infra resource group names.
+      type: string
+    - name: kubernetes_version
+      description: >-
+        Kubernetes version in major.minor form (v2 ClusterPlan
+        spec.cluster.kubernetesVersion, e.g. "1.32"). v2 pins this on the cluster
+        and forces the default node pool to the same version on create.
+      type: string
+    - name: sku_tier
+      description: >-
+        AKS SKU tier. v2 maps plan aks.skuTier {Paid,Standard}->Standard,
+        Premium->Premium, else Free.
+      type: string
+      defaultValue: Standard
+    - name: node_os_upgrade_channel
+      description: >-
+        Node OS auto-upgrade channel (v2 plan aks.nodeOSUpgradeChannel; v2
+        default NodeImage). When adopting, set it to what the v2 ClusterPlan
+        says: a different value shows as a change at the approval gate.
+      type: string
+      defaultValue: NodeImage
+    - name: service_cidr
+      description: >-
+        The AKS services CIDR (v2 plan network.aksServicesNetwork, else v2
+        default 172.16.0.0/16). The DNS service IP is derived as the .10 host of
+        this CIDR, as v2 did, so the two are never independent inputs.
+      type: string
+      defaultValue: 172.16.0.0/16
+    - name: node_pools
+      description: >-
+        Map of node pools keyed by the AKS agent-pool name that v2 generated for
+        each NodePool (not the wf NodePool object name), for example "pool1".
+        Each value: machine_type (string, required — v2 spec.machine), disk_size
+        (number — spec.diskSize), max_pods (number — spec.maxPodsPerNode), mode
+        ("system"|"user", default "user" — v2 providerDetails.aks.mode),
+        autoscaling (bool), size (number, node_count when NOT autoscaling — v2
+        spec.size), min_count/max_count (numbers, used when autoscaling — v2
+        spec.autoscaling.minSize/maxSize), labels (map of string — spec.labels),
+        taints (list of {key,value,effect} using k8s effect names
+        NoSchedule/PreferNoSchedule/NoExecute, rendered as AKS
+        "key=value:effect" exactly as v2 did), zones (list of string) and
+        only_critical_addons_enabled (bool, DEFAULT POOL ONLY — see
+        default_pool_name).
+        Empty labels/taints/zones are emitted as null ("adopt whatever is live")
+        rather than as an empty collection, so adoption of a pool carrying
+        out-of-band labels/taints/zones stays zero-diff.
+        ZONES CAVEAT: v2 SILENTLY DEFAULTED zones from the machine type at create
+        time, and they are NOT in the v2 NodePool spec, so real values MUST be
+        harvested from live Azure (e.g. az aks nodepool show), not
+        reconstructed. v2 also applied that ONE cluster-wide zone set to EVERY
+        pool, so a v2-built cluster cannot have per-pool zone differences. Under
+        fresh_create an empty list means NO zones (this plan does not replicate
+        v2's machine-type zone defaulting — set zones explicitly if wanted).
+        NOT MODELLED: spot pools (v2 would set priority=Spot, VMSS type, the
+        kubernetes.azure.com/scalesetpriority=spot label and spot_max_price) and
+        per-pool orchestrator_version (v2 forces every pool to the cluster
+        version on create, so this plan does the same).
+      type: json
+      schema: |
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["machine_type"],
+            "properties": {
+              "machine_type": {"type": "string"},
+              "disk_size": {"type": "number"},
+              "max_pods": {"type": "number"},
+              "mode": {"type": "string", "enum": ["system", "user"]},
+              "autoscaling": {"type": "boolean"},
+              "size": {"type": "number"},
+              "min_count": {"type": "number"},
+              "max_count": {"type": "number"},
+              "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+              "taints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["key", "effect"],
+                  "properties": {
+                    "key": {"type": "string"},
+                    "value": {"type": "string"},
+                    "effect": {"type": "string"}
+                  }
+                }
+              },
+              "zones": {"type": "array", "items": {"type": "string"}},
+              "only_critical_addons_enabled": {"type": "boolean"}
+            }
+          }
+        }
+    - name: default_pool_name
+      description: >-
+        Which node_pools key becomes azurerm's default_node_pool (v2 had no such
+        concept — it emitted nodePools[0] as AgentPoolProfiles[0] and let ARM
+        decide — so this is explicit rather than relying on JSON key ordering). On ADOPTION it must name a pool that already
+        exists live, or azurerm proposes REPLACING the cluster instead of
+        importing it (default_node_pool.name is ForceNew); the system pool is the
+        conventional choice. azurerm's default_node_pool has NO mode attribute
+        (it is implicitly System) and NO node_taints attribute, so this pool must
+        not set mode "user" or any taints — use only_critical_addons_enabled for
+        the sanctioned system-pool taint (azurerm applies
+        CriticalAddonsOnly=true:NoSchedule). Both are enforced by preconditions.
+      type: string
+    - name: resource_group_name
+      description: >-
+        Optional override of the CLUSTER resource group name (v2 plan
+        aks.resourceGroupOverride). Leave empty to use v2's default
+        wf-<cluster_name>-<location>. This plan only READS the resource group (a
+        data source) — the companion network plan owns/imports it, because when
+        the network has the cluster's cloudResourceName, the cluster RG and
+        network RG are the same RG.
+      type: string
+      defaultValue: ""
+      optional: true
+    - name: import_existing
+      description: >-
+        When true (the default and the migration use case) the plan emits import
+        blocks that adopt the live cluster and its role assignment into terraform
+        state on the first apply. Set false for post-adoption plan runs (live
+        discovery and tag harvesting continue). Mutually exclusive with
+        fresh_create.
+      type: bool
+      defaultValue: true
+    - name: fresh_create
+      description: >-
+        Build a brand-new cluster from this plan instead of adopting a v2-built
+        one: no live-cluster or role-assignment discovery is rendered, no
+        wayfinder-* tags are applied (v2 bookkeeping, harvested only during
+        adoption), and the role assignment takes its principal from the created
+        cluster. The network component must still run first (it owns the
+        resource group and aks-nodes subnet this plan reads). Requires
+        import_existing=false (enforced by a precondition). Default false =
+        adoption / post-adoption behaviour.
+      type: bool
+      defaultValue: false
+  outputs:
+    - name: cluster_name
+      description: The AKS managed cluster name.
+      type: string
+    - name: cluster_id
+      description: The AKS managed cluster ARM id.
+      type: string
+    - name: oidc_issuer_url
+      description: The cluster's OIDC issuer URL (for Azure Workload Identity).
+      type: string
+    - name: cluster_principal_id
+      description: The cluster's system-assigned managed identity principal id.
+      type: string
+    - name: node_resource_group
+      description: The AKS-managed infrastructure (node) resource group name.
+      type: string
+    - name: private_fqdn
+      description: The private API server FQDN (private cluster).
+      type: string
+  terraform:
+    # v2's role-assignment name is a random GUID that cannot be derived, so we
+    # discover the live assignment's ARM id with the azapi provider (a listing
+    # data source) and import by that id. This is the only reason azapi is needed.
+    additionalProviders:
+      - azapi
+    files:
+      - name: versions.tf
+        template: |
+          # Wayfinder does not declare this provider's source, and azapi is
+          # published as azure/azapi; without this, OpenTofu looks for
+          # hashicorp/azapi, which does not exist.
+          terraform {
+            required_providers {
+              azurerm = {
+                source = "hashicorp/azurerm"
+              }
+              azapi = {
+                source  = "azure/azapi"
+                version = ">= 2.0, < 3.0"
+              }
+            }
+          }
+      - name: discovery.tf
+        template: |
+          # ---------------------------------------------------------------------------
+          # Inputs -> locals + discovery. No opaque cloud id is ever an input; every
+          # ARM id (resource group, subnet, live cluster, role assignment) is resolved
+          # from v2's naming conventions and live data sources at plan time.
+          #
+          # Adoption (default): the live-cluster and role-assignment data sources read
+          # LIVE Azure, so the cluster must already exist. fresh_create: those data
+          # sources are not rendered; only the RG + subnet (owned by the network
+          # component, which always runs first) are read.
+          # ---------------------------------------------------------------------------
+          locals {
+            cluster_name            = ${{ .Inputs.cluster_name | quote }}
+            network_name            = ${{ .Inputs.network_name | quote }}
+            location                = ${{ .Inputs.location | quote }}
+            kubernetes_version      = ${{ .Inputs.kubernetes_version | quote }}
+            sku_tier                = ${{ .Inputs.sku_tier | quote }}
+            node_os_upgrade_channel = ${{ .Inputs.node_os_upgrade_channel | quote }}
+            service_cidr            = ${{ .Inputs.service_cidr | quote }}
+            import_existing         = ${{ .Inputs.import_existing }}
+            fresh_create            = ${{ .Inputs.fresh_create }}
+
+            resource_group_name_override = ${{ .Inputs.resource_group_name | quote }}
+
+            node_pools = jsondecode(
+              <<-NODEPOOLS
+              ${{ .Inputs.node_pools | toJson }}
+              NODEPOOLS
+            )
+
+            default_pool_name = ${{ .Inputs.default_pool_name | quote }}
+
+            # The default_node_pool entry. Merged onto an empty shape so a missing or
+            # misnamed default_pool_name still EVALUATES — the cluster precondition is
+            # then what reports it, instead of a cryptic index error thrown while
+            # terraform is still building the planned value.
+            default_pool_exists = contains(keys(local.node_pools), local.default_pool_name)
+            default_pool        = merge({ machine_type = "", size = 0, min_count = 0, max_count = 0 }, try(local.node_pools[local.default_pool_name], {}))
+
+            # Every OTHER pool becomes a standalone azurerm_kubernetes_cluster_node_pool,
+            # split by autoscaling: only an autoscaling pool may ignore node_count drift
+            # (the cluster autoscaler owns it) — a fixed pool's node_count must stay
+            # managed. ignore_changes cannot be dynamic, hence two resources.
+            extra_pools             = { for k, v in local.node_pools : k => v if k != local.default_pool_name }
+            autoscaling_extra_pools = { for k, v in local.extra_pools : k => v if try(v.autoscaling, false) }
+            fixed_extra_pools       = { for k, v in local.extra_pools : k => v if !try(v.autoscaling, false) }
+
+            # Taints as AKS "key=value:effect" strings, byte-for-byte what v2
+            # emitted.
+            pool_taints = {
+              for k, v in local.node_pools : k => [
+                for t in try(v.taints, []) : "${t.key}=${try(t.value, "")}:${t.effect}"
+              ]
+            }
+
+            # Guards surfaced as cluster preconditions. azurerm's default_node_pool has
+            # no `mode` (implicitly System) and no `node_taints`, so neither can be
+            # honoured there; only_critical_addons_enabled conversely exists ONLY on
+            # default_node_pool, never on a standalone pool.
+            default_pool_is_user        = try(local.default_pool.mode, "") == "user"
+            default_pool_taints         = local.default_pool_exists ? local.pool_taints[local.default_pool_name] : []
+            extra_pools_critical_addons = [for k, v in local.extra_pools : k if try(v.only_critical_addons_enabled, false)]
+
+            # Cluster RG: v2 used the override if set, else
+            # wf-<cluster_name>-<location>.
+            cluster_resource_group = local.resource_group_name_override != "" ? local.resource_group_name_override : "wf-${local.cluster_name}-${local.location}"
+
+            # Network RG: the aks-nodes subnet lives in the network plan's RG,
+            # wf-<network_name>-<location>. This equals cluster_resource_group when
+            # the network is cluster-named, but derive it independently for correctness.
+            network_resource_group = "wf-${local.network_name}-${local.location}"
+
+            # Node (infra) RG: v2 used wf-<cluster_name>-infra-<location>. Set
+            # exactly on node_resource_group or the provider forces cluster
+            # replacement.
+            node_resource_group = "wf-${local.cluster_name}-infra-${local.location}"
+
+            # DNS service IP = .10 host of the services CIDR, as v2 set it.
+            dns_service_ip = cidrhost(local.service_cidr, 10)
+
+            # Azure's built-in Network Contributor role-definition GUID.
+            network_contributor_role_id = "4d97b98b-1d4f-4787-a291-c67834d212e7"
+
+          ${{- if .Inputs.fresh_create }}
+
+            # fresh_create: no wayfinder-* tags (v2 bookkeeping, harvested only during
+            # adoption). The role assignment takes its principal straight from the
+            # created cluster, and there is no live assignment to discover.
+            wf_tags              = {}
+            cluster_principal_id = azurerm_kubernetes_cluster.this.identity[0].principal_id
+            role_assignment_id   = ""
+          ${{- else }}
+
+            # v2's Wayfinder management tags, harvested verbatim off the live cluster
+            # and filtered by the wayfinder- prefix (matching the network plan's
+            # anchor approach). v2 tags the cluster (ResourceType AKSCluster) and EVERY
+            # node pool (ResourceType NodePool) with the SAME emitted key set
+            # (wayfinder-instance always, plus wayfinder-stage/workspace when set), so
+            # one harvested set is correct for all of them. Azure carries no created-at
+            # tag.
+            wf_tags = {
+              for k, v in data.azurerm_kubernetes_cluster.this.tags : k => v
+              if startswith(k, "wayfinder-")
+            }
+
+            # The cluster's system-assigned identity principal (v2 grants the role to
+            # this principal; == status.providerStatus.aks.clusterPrincipalID).
+            cluster_principal_id = data.azurerm_kubernetes_cluster.this.identity[0].principal_id
+
+            # Select the live role assignment: same principal, a roleDefinitionId
+            # ending in the Network Contributor GUID, AND scoped exactly at the
+            # cluster RG (the list API also returns inherited subscription-level and
+            # child-resource assignments, which must not match). Its name is a random
+            # GUID we cannot derive, so we import by the matched assignment's full
+            # ARM id.
+            role_assignments = try(data.azapi_resource_list.role_assignments.output.value, [])
+            matched_role_assignments = [
+              for ra in local.role_assignments : ra
+              if lower(try(ra.properties.principalId, "")) == lower(local.cluster_principal_id)
+              && endswith(lower(try(ra.properties.roleDefinitionId, "")), lower(local.network_contributor_role_id))
+              && lower(try(ra.properties.scope, "")) == lower(data.azurerm_resource_group.this.id)
+            ]
+            role_assignment_id = length(local.matched_role_assignments) > 0 ? local.matched_role_assignments[0].id : ""
+          ${{- end }}
+          }
+
+          # ---------------------------------------------------------------------------
+          # Discovery data sources.
+          # ---------------------------------------------------------------------------
+          data "azurerm_resource_group" "this" {
+            name = local.cluster_resource_group
+          }
+
+          # The aks-nodes subnet (network tier), in the network RG. vnet_subnet_id of
+          # the default node pool binds to this.
+          data "azurerm_subnet" "nodes" {
+            name                 = "aks-nodes"
+            virtual_network_name = local.network_name
+            resource_group_name  = local.network_resource_group
+          }
+
+          ${{- if not .Inputs.fresh_create }}
+
+          # Live cluster: supplies the verbatim tag set, the identity principal id and
+          # the cluster ARM id for the import block (guarantees a zero tag diff).
+          data "azurerm_kubernetes_cluster" "this" {
+            name                = local.cluster_name
+            resource_group_name = local.cluster_resource_group
+          }
+
+          # Lists all role assignments scoped at the cluster RG so we can find the
+          # v2-created Network Contributor grant (random GUID name) to import it.
+          data "azapi_resource_list" "role_assignments" {
+            type                   = "Microsoft.Authorization/roleAssignments@2022-04-01"
+            parent_id              = data.azurerm_resource_group.this.id
+            response_export_values = ["value"]
+          }
+          ${{- end }}
+      - name: cluster.tf
+        template: |
+          ${{- /* Whether the default pool autoscales: decided at RENDER time because
+                  lifecycle.ignore_changes cannot be a dynamic expression. */ -}}
+          ${{- $defaultAutoscaling := dig .Inputs.default_pool_name "autoscaling" false .Inputs.node_pools -}}
+          # ---------------------------------------------------------------------------
+          # The AKS managed cluster. Every attribute is pinned to what v2 built:
+          #
+          #   dns_prefix                        = "wayfinder"              (immutable)
+          #   role_based_access_control_enabled = true
+          #   oidc_issuer_enabled               = true
+          #   workload_identity_enabled         = true
+          #   identity                          = SystemAssigned
+          #   network_profile plugin/policy     = azure / azure
+          #   network_profile load_balancer_sku = standard
+          #   private_cluster_enabled           = true (input-pinned)
+          #   outbound_type                     = userDefinedRouting
+          #   node_resource_group               = wf-<clr>-infra-<loc>
+          #
+          # No api_server_access_profile / authorized IP ranges: v2 always left them
+          # unset. No NAT gateway profile: irrelevant under UDR (v2 only attaches one
+          # on the loadBalancer path). No user-assigned identity path: this plan
+          # covers system-assigned identity only.
+          #
+          # NODE POOLS: the default_pool_name entry of node_pools renders as the inline
+          # default_node_pool below; every other entry renders as a standalone
+          # azurerm_kubernetes_cluster_node_pool (nodepools.tf). Two v2 create-time
+          # quirks to keep in mind when comparing against a v2-built cluster:
+          #   * v2 OVERRODE every pool's zones with one cluster-wide set derived from
+          #     the machine type — so a v2 cluster cannot show per-pool zone
+          #     differences, however this plan's inputs are shaped.
+          #   * v2 FORCED every pool's orchestrator_version to the cluster's k8s
+          #     version on create — so pool versions follow the cluster, and this
+          #     plan pins them the same way.
+          #
+          # private_dns_zone_id is deliberately left unset: v2 never sets it, so AKS
+          # uses the "System" default private DNS zone. Confirm against the live
+          # cluster before the real apply.
+          # ---------------------------------------------------------------------------
+          resource "azurerm_kubernetes_cluster" "this" {
+            name                = local.cluster_name
+            location            = local.location
+            resource_group_name = local.cluster_resource_group
+            node_resource_group = local.node_resource_group
+
+            dns_prefix         = "wayfinder"
+            kubernetes_version = local.kubernetes_version
+            sku_tier           = local.sku_tier
+
+            role_based_access_control_enabled = true
+            oidc_issuer_enabled               = true
+            workload_identity_enabled         = true
+            private_cluster_enabled           = true
+            # v2 left the AKS API's default, which keeps a public FQDN resolving to
+            # the private API address; v2 records it as the cluster's kubeApiEndpoint
+            # and reaches the cluster through it. azurerm's default is false, which
+            # would remove it.
+            private_cluster_public_fqdn_enabled = true
+
+            node_os_upgrade_channel = local.node_os_upgrade_channel
+
+            identity {
+              type = "SystemAssigned"
+            }
+
+            # The default (implicitly System) node pool = the default_pool_name entry.
+            # orchestrator_version is pinned to the cluster version, matching v2's
+            # create behaviour. Empty zones/labels are emitted as null ("adopt whatever is live") rather than as empty collections, so
+            # adoption never proposes stripping values set out-of-band. Taints are not
+            # expressible here (azurerm's default_node_pool has no node_taints);
+            # only_critical_addons_enabled is the sanctioned system-pool taint and
+            # makes azurerm apply CriticalAddonsOnly=true:NoSchedule.
+            default_node_pool {
+              name                 = local.default_pool_name
+              vm_size              = local.default_pool.machine_type
+              os_disk_size_gb      = try(local.default_pool.disk_size, null)
+              max_pods             = try(local.default_pool.max_pods, null)
+              vnet_subnet_id       = data.azurerm_subnet.nodes.id
+              orchestrator_version = local.kubernetes_version
+              zones                = length(try(local.default_pool.zones, [])) > 0 ? local.default_pool.zones : null
+              node_labels          = length(try(local.default_pool.labels, {})) > 0 ? local.default_pool.labels : null
+
+              only_critical_addons_enabled = try(local.default_pool.only_critical_addons_enabled, false)
+          ${{- if $defaultAutoscaling }}
+
+              # Autoscaling: the cluster autoscaler owns node_count (ignored below).
+              auto_scaling_enabled = true
+              node_count           = local.default_pool.min_count
+              min_count            = local.default_pool.min_count
+              max_count            = local.default_pool.max_count
+          ${{- else }}
+
+              # Fixed pool: node_count stays MANAGED (nothing else moves it), so it is
+              # deliberately absent from ignore_changes below.
+              auto_scaling_enabled = false
+              node_count           = local.default_pool.size
+          ${{- end }}
+
+              tags = local.wf_tags
+            }
+
+            # azurerm 5 requires this block. v2 sized its pools with the cluster
+            # autoscaler, never node auto-provisioning, which AKS reports as Manual.
+            node_provisioning_profile {
+              mode = "Manual"
+            }
+
+            network_profile {
+              network_plugin    = "azure"
+              network_policy    = "azure"
+              load_balancer_sku = "standard"
+              outbound_type     = "userDefinedRouting"
+              service_cidr      = local.service_cidr
+              dns_service_ip    = local.dns_service_ip
+            }
+
+            tags = local.wf_tags
+
+            lifecycle {
+              # v2 never set the default pool's upgrade settings, so AKS chose them
+              # (max_surge 10% today), and the plan adopts whatever is live. Without
+              # this, adoption plans to clear them.
+          ${{- if $defaultAutoscaling }}
+              # node_count is render-time gated: ignore_changes cannot be dynamic, and
+              # node_count is only unowned when the pool autoscales.
+              ignore_changes = [default_node_pool[0].upgrade_settings, default_node_pool[0].node_count]
+          ${{- else }}
+              ignore_changes = [default_node_pool[0].upgrade_settings]
+          ${{- end }}
+
+              precondition {
+                condition     = !(local.import_existing && local.fresh_create)
+                error_message = "import_existing and fresh_create are mutually exclusive: adoption needs live discovery. Set fresh_create=false to adopt, or import_existing=false to build fresh."
+              }
+
+              precondition {
+                condition     = local.default_pool_exists
+                error_message = "default_pool_name ${local.default_pool_name} is not a key of node_pools (have: ${join(", ", keys(local.node_pools))}). It selects which pool becomes azurerm's default_node_pool, and on adoption it must name a pool that already exists on the live cluster."
+              }
+
+              precondition {
+                condition     = !local.default_pool_is_user
+                error_message = "node_pools[${local.default_pool_name}] sets mode \"user\", but it is the default_pool_name: azurerm's default_node_pool has no mode attribute and is always System. Either set mode \"system\" on it, or point default_pool_name at a system pool."
+              }
+
+              precondition {
+                condition     = length(local.default_pool_taints) == 0
+                error_message = "node_pools[${local.default_pool_name}] declares taints, but it is the default_pool_name: azurerm's default_node_pool has no node_taints attribute. Use only_critical_addons_enabled for the sanctioned system-pool taint (CriticalAddonsOnly=true:NoSchedule), or move the tainted pool out of default_pool_name."
+              }
+
+              precondition {
+                condition     = length(local.extra_pools_critical_addons) == 0
+                error_message = "only_critical_addons_enabled is only available on the default_node_pool, but is set on non-default pool(s): ${join(", ", local.extra_pools_critical_addons)}. On a standalone node pool, express it as a taint instead: {key = \"CriticalAddonsOnly\", value = \"true\", effect = \"NoSchedule\"}."
+              }
+            }
+          }
+      - name: nodepools.tf
+        template: |
+          # ---------------------------------------------------------------------------
+          # Every node pool OTHER than default_pool_name, as a standalone
+          # azurerm_kubernetes_cluster_node_pool. Unlike the inline default_node_pool
+          # this resource DOES carry `mode` and `node_taints`, so User/System pools and
+          # arbitrary taints are expressible here (v2 defaulted mode to User and only
+          # promoted to System on providerDetails.aks.mode == "system").
+          #
+          # Split into fixed and autoscaling variants purely so ignore_changes can
+          # differ: an autoscaling pool's node_count belongs to the cluster autoscaler,
+          # a fixed pool's does not.
+          #
+          # orchestrator_version is pinned to the cluster version, matching v2's
+          # create-time force. Empty zones/labels/taints are
+          # emitted as null ("adopt whatever is live") rather than as empty collections.
+          # ---------------------------------------------------------------------------
+          resource "azurerm_kubernetes_cluster_node_pool" "fixed" {
+            for_each = local.fixed_extra_pools
+
+            name                  = each.key
+            kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
+            mode                  = try(each.value.mode, "") == "system" ? "System" : "User"
+
+            vm_size              = each.value.machine_type
+            os_disk_size_gb      = try(each.value.disk_size, null)
+            max_pods             = try(each.value.max_pods, null)
+            vnet_subnet_id       = data.azurerm_subnet.nodes.id
+            orchestrator_version = local.kubernetes_version
+            zones                = length(try(each.value.zones, [])) > 0 ? each.value.zones : null
+            node_labels          = length(try(each.value.labels, {})) > 0 ? each.value.labels : null
+            node_taints          = length(local.pool_taints[each.key]) > 0 ? local.pool_taints[each.key] : null
+
+            # node_count stays MANAGED (no autoscaler owns it) — hence no lifecycle
+            # ignore_changes on this variant.
+            auto_scaling_enabled = false
+            node_count           = each.value.size
+
+            tags = local.wf_tags
+          }
+
+          resource "azurerm_kubernetes_cluster_node_pool" "autoscaling" {
+            for_each = local.autoscaling_extra_pools
+
+            name                  = each.key
+            kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
+            mode                  = try(each.value.mode, "") == "system" ? "System" : "User"
+
+            vm_size              = each.value.machine_type
+            os_disk_size_gb      = try(each.value.disk_size, null)
+            max_pods             = try(each.value.max_pods, null)
+            vnet_subnet_id       = data.azurerm_subnet.nodes.id
+            orchestrator_version = local.kubernetes_version
+            zones                = length(try(each.value.zones, [])) > 0 ? each.value.zones : null
+            node_labels          = length(try(each.value.labels, {})) > 0 ? each.value.labels : null
+            node_taints          = length(local.pool_taints[each.key]) > 0 ? local.pool_taints[each.key] : null
+
+            auto_scaling_enabled = true
+            node_count           = each.value.min_count
+            min_count            = each.value.min_count
+            max_count            = each.value.max_count
+
+            tags = local.wf_tags
+
+            lifecycle {
+              ignore_changes = [node_count]
+            }
+          }
+      - name: roleassignment.tf
+        template: |
+          # ---------------------------------------------------------------------------
+          # v2 grants the cluster's system-assigned identity the Network Contributor
+          # role, scoped at the CLUSTER resource group. The
+          # assignment name is a random GUID, so it is discovered (discovery.tf) and
+          # imported by ARM id rather than recreated (a duplicate role/principal/scope
+          # assignment is rejected by Azure, so import is the only clean path).
+          #
+          # The precondition fails clearly (rather than a cryptic index error) if the
+          # live assignment cannot be found during an adoption run.
+          # ---------------------------------------------------------------------------
+          resource "azurerm_role_assignment" "aks_network_contributor" {
+            scope                = data.azurerm_resource_group.this.id
+            role_definition_name = "Network Contributor"
+            principal_id         = local.cluster_principal_id
+
+            lifecycle {
+              precondition {
+                condition     = !local.import_existing || local.role_assignment_id != ""
+                error_message = "Could not find the v2 Network Contributor role assignment for principal ${local.cluster_principal_id} at resource group ${local.cluster_resource_group}. It must exist to be adopted; verify the cluster identity and role grant in Azure, or set import_existing=false for a fresh create."
+              }
+            }
+          }
+      - name: imports.tf
+        template: |
+          ${{- if not .Inputs.fresh_create }}
+          # ---------------------------------------------------------------------------
+          # Adoption. Every import block is gated on import_existing via for_each, and
+          # every id is discovered (never an opaque input). Requires OpenTofu 1.10+
+          # (for_each on import blocks). Not rendered under fresh_create (nothing to
+          # adopt).
+          # ---------------------------------------------------------------------------
+          import {
+            for_each = local.import_existing ? { this = data.azurerm_kubernetes_cluster.this.id } : {}
+            to       = azurerm_kubernetes_cluster.this
+            id       = each.value
+          }
+
+          # Role assignment imports by its full ARM id; also gated on a match being
+          # found so a missing assignment surfaces via the resource precondition.
+          import {
+            for_each = local.import_existing && local.role_assignment_id != "" ? { this = local.role_assignment_id } : {}
+            to       = azurerm_role_assignment.aks_network_contributor
+            id       = each.value
+          }
+
+          # One import per NON-default pool (the default pool comes in with the cluster
+          # above, as part of default_node_pool). The agent-pool ARM id is the live
+          # cluster's id + /agentPools/<pool name> — azurerm 4.x parses exactly
+          # /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ContainerService/
+          # managedClusters/<cluster>/agentPools/<pool>, so it is composed from the
+          # discovered cluster id rather than being an opaque input.
+          import {
+            for_each = local.import_existing ? local.fixed_extra_pools : {}
+            to       = azurerm_kubernetes_cluster_node_pool.fixed[each.key]
+            id       = "${data.azurerm_kubernetes_cluster.this.id}/agentPools/${each.key}"
+          }
+
+          import {
+            for_each = local.import_existing ? local.autoscaling_extra_pools : {}
+            to       = azurerm_kubernetes_cluster_node_pool.autoscaling[each.key]
+            id       = "${data.azurerm_kubernetes_cluster.this.id}/agentPools/${each.key}"
+          }
+          ${{- end }}
+      - name: outputs.tf
+        template: |
+          output "cluster_name" {
+            description = "The AKS managed cluster name."
+            value       = azurerm_kubernetes_cluster.this.name
+          }
+
+          output "cluster_id" {
+            description = "The AKS managed cluster ARM id."
+            value       = azurerm_kubernetes_cluster.this.id
+          }
+
+          output "oidc_issuer_url" {
+            description = "The cluster's OIDC issuer URL (for Azure Workload Identity)."
+            value       = azurerm_kubernetes_cluster.this.oidc_issuer_url
+          }
+
+          output "cluster_principal_id" {
+            description = "The cluster's system-assigned managed identity principal id."
+            value       = azurerm_kubernetes_cluster.this.identity[0].principal_id
+          }
+
+          output "node_resource_group" {
+            description = "The AKS-managed infrastructure (node) resource group name."
+            value       = azurerm_kubernetes_cluster.this.node_resource_group
+          }
+
+          output "private_fqdn" {
+            description = "The private API server FQDN (private cluster)."
+            value       = azurerm_kubernetes_cluster.this.private_fqdn
+          }

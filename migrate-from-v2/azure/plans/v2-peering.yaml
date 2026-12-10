@@ -1,0 +1,183 @@
+apiVersion: cloudresources/v3
+kind: CloudResourcePlan
+metadata:
+  name: v2-migration-azure-peering
+  version: 1.0.0
+spec:
+  cloud: azure
+  # A private hub-spoke cluster has one v2 Peering: v2 created the spoke side,
+  # and the hub side lives with the hub network. This plan adopts the spoke
+  # side; in fresh_create mode it builds one as v2 did, for testing.
+  resourceType: dependency
+  category: networking
+  description: >-
+    Adopts the SPOKE-side Azure virtual network peering that Wayfinder v2 creates
+    for a hub-spoke cluster network. v2 manages only the spoke-side peering on
+    the cluster's own vnet; the reverse HUB-side peering is created with the
+    destination network's credentials in a different subscription, so this
+    plan does NOT manage it. The remote virtual network ID is discovered from
+    the live peering (never taken as an ARM ID input). See this example's
+    README.md.
+  inputs:
+    - name: network_name
+      description: >-
+        The spoke (cluster) v2 ClusterNetwork cloudResourceName — this is the
+        virtual network the peering hangs off (its name verbatim).
+      type: string
+    - name: location
+      description: The v2 ClusterNetwork spec.location, used to derive the resource group name.
+      type: string
+    - name: resource_group_name
+      description: >-
+        Optional override of the network resource group name. Leave empty to use
+        v2's default derivation wf-<network_name>-<location>.
+      type: string
+      defaultValue: ""
+      optional: true
+    - name: peering_name
+      description: >-
+        The v2 Peering resource cloudResourceName, which v2 uses verbatim as the
+        peering connection name. Take it from the exported v2 Peering resource;
+        the example value is a placeholder.
+      type: string
+    - name: use_remote_gateways
+      description: >-
+        Whether the spoke peering uses the hub's gateway (v2
+        Peering.spec.connection.peering.providerDetails.azure.enableUseRemoteGateway).
+        Read it from the exported v2 Peering resource. It must match the live
+        peering exactly, or the first plan will show changes.
+      type: bool
+      defaultValue: false
+    - name: import_existing
+      description: >-
+        When true, emit the import block adopting the live peering into state. Set
+        false for post-adoption plan runs once the state owns it.
+      type: bool
+      defaultValue: true
+    - name: fresh_create
+      description: >-
+        Build a new spoke-side peering as v2 did, for testing, instead of finding
+        the hub through an existing one. Needs hub_vnet_name and
+        hub_resource_group_name, and import_existing false.
+      type: bool
+      defaultValue: false
+    - name: hub_vnet_name
+      description: Name of the hub virtual network to peer with. Used only with fresh_create.
+      type: string
+      defaultValue: ""
+      optional: true
+    - name: hub_resource_group_name
+      description: Resource group of the hub virtual network. Used only with fresh_create.
+      type: string
+      defaultValue: ""
+      optional: true
+  outputs:
+    - name: peering_id
+      description: The adopted virtual network peering ARM ID.
+      type: string
+    - name: remote_virtual_network_id
+      description: The discovered remote (hub) virtual network ARM ID the spoke peers with.
+      type: string
+  terraform:
+    files:
+      - name: peering.tf
+        template: |
+          # ---------------------------------------------------------------------------
+          # Inputs -> locals. No opaque cloud IDs are passed in; the remote vnet ID is
+          # discovered from the live peering (see remote_virtual_network_id below).
+          # ---------------------------------------------------------------------------
+          locals {
+            network_name                 = ${{ .Inputs.network_name | quote }}
+            location                     = ${{ .Inputs.location | quote }}
+            peering_name                 = ${{ .Inputs.peering_name | quote }}
+            use_remote_gateways          = ${{ .Inputs.use_remote_gateways }}
+            import_existing              = ${{ .Inputs.import_existing }}
+            fresh_create                 = ${{ .Inputs.fresh_create }}
+            hub_vnet_name                = ${{ .Inputs.hub_vnet_name | default "" | quote }}
+            hub_resource_group_name      = ${{ .Inputs.hub_resource_group_name | default "" | quote }}
+            resource_group_name_override = ${{ .Inputs.resource_group_name | quote }}
+
+            resource_group_name = local.resource_group_name_override != "" ? local.resource_group_name_override : "wf-${local.network_name}-${local.location}"
+
+            # Remote vnet ID discovered rather than taken as an ARM ID input: from the
+            # live spoke vnet's peerings map (name -> remote vnet id), or in fresh mode
+            # from the hub vnet named in the inputs.
+          ${{- if .Inputs.fresh_create }}
+            remote_virtual_network_id = data.azurerm_virtual_network.hub.id
+          ${{- else }}
+            remote_virtual_network_id = lookup(data.azurerm_virtual_network.this.vnet_peerings, local.peering_name, "")
+          ${{- end }}
+          }
+          ${{- if .Inputs.fresh_create }}
+
+          # Rendered only in fresh mode: the provider rejects an empty name even on a
+          # data source with no instances.
+          data "azurerm_virtual_network" "hub" {
+            name                = local.hub_vnet_name
+            resource_group_name = local.hub_resource_group_name
+
+            lifecycle {
+              precondition {
+                condition     = !local.import_existing && local.hub_vnet_name != "" && local.hub_resource_group_name != ""
+                error_message = "fresh_create needs import_existing false, and hub_vnet_name and hub_resource_group_name set."
+              }
+            }
+          }
+          ${{- end }}
+
+          # ---------------------------------------------------------------------------
+          # Discovery: the spoke vnet. Its .id feeds the import ID and its
+          # vnet_peerings map yields the remote vnet ID.
+          # ---------------------------------------------------------------------------
+          data "azurerm_virtual_network" "this" {
+            name                = local.network_name
+            resource_group_name = local.resource_group_name
+          }
+
+          # ---------------------------------------------------------------------------
+          # Spoke-side peering. Attributes pinned by v2:
+          #   AllowVirtualNetworkAccess = true
+          #   AllowForwardedTraffic     = true
+          #   AllowGatewayTransit       = false
+          #   UseRemoteGateways         = spec enableUseRemoteGateway
+          # Only the spoke side is managed here (the hub side uses the destination
+          # network's credentials/subscription).
+          # ---------------------------------------------------------------------------
+          resource "azurerm_virtual_network_peering" "this" {
+            name                         = local.peering_name
+            resource_group_name          = local.resource_group_name
+            virtual_network_name         = local.network_name
+            remote_virtual_network_id    = local.remote_virtual_network_id
+            allow_virtual_network_access = true
+            allow_forwarded_traffic      = true
+            allow_gateway_transit        = false
+            use_remote_gateways          = local.use_remote_gateways
+
+            lifecycle {
+              precondition {
+                condition     = local.remote_virtual_network_id != ""
+                error_message = "Virtual network ${local.network_name} has no peering named ${local.peering_name} to adopt: check peering_name against the v2 Peering."
+              }
+            }
+          }
+
+          # ---------------------------------------------------------------------------
+          # Adoption. Peering import ID is <vnet ARM ID>/virtualNetworkPeerings/<name>,
+          # composed from the discovered vnet ID; gated on import_existing.
+          # ---------------------------------------------------------------------------
+          import {
+            for_each = local.import_existing ? { this = "${data.azurerm_virtual_network.this.id}/virtualNetworkPeerings/${local.peering_name}" } : {}
+            to       = azurerm_virtual_network_peering.this
+            id       = each.value
+          }
+      - name: outputs.tf
+        template: |
+          output "peering_id" {
+            description = "The adopted virtual network peering ARM ID."
+            value       = azurerm_virtual_network_peering.this.id
+          }
+
+          output "remote_virtual_network_id" {
+            description = "The discovered remote (hub) virtual network ARM ID the spoke peers with."
+            value       = local.remote_virtual_network_id
+          }

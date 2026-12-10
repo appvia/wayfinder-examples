@@ -25,4 +25,5 @@ For full documentation, see the [quickstart readme](./quickstart/README.md) or [
 | [`quickstart/`](./quickstart/README.md) | Deploy your first application: example plans plus a `Wayfinder.yaml` for AWS or Azure |
 | [`workflows/incident-triage/`](./workflows/incident-triage/README.md) | Integrations and workflows end to end: a monitoring alert arrives on an inbound webhook, an AI agent investigates it autonomously, and severity-gated tasks open a GitHub issue and page Slack |
 | [`repo-templates/`](./repo-templates/README.md) | Repository templates: register one, then create a new service repository from it with `wf create stack --from-template` |
+| [`migrate-from-v2/`](./migrate-from-v2/README.md) | Bringing clusters and networks that Wayfinder v2 built under Terraform management, by importing them through the approval gate without changing them |
 | [`repo-templates/aws-msk-kafka/`](./repo-templates/aws-msk-kafka/README.md) | A repository template for shared infrastructure: one MSK Serverless Kafka cluster per environment, which application stacks find by its `Environment` and `KafkaCluster` tags |

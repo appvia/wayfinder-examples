@@ -1,0 +1,130 @@
+apiVersion: v1
+name: v2-migration-azure
+description: Brings a network and private AKS cluster that Wayfinder v2 built under Terraform management, without changing them
+
+# Names come from the v2 objects, as client variables:
+#
+#   wf up --require-approval -i <instance> -w <workspace> -e <environment> \
+#     --identity <workspace>/<identity> --region <location> \
+#     --env-var NETWORK_NAME=<ClusterNetwork spec.cloudResourceName> \
+#     --env-var CLUSTER_NAME=<Cluster spec.cloudResourceName> \
+#     --env-var LOCATION=<location> \
+#     --env-var NODE_CIDR=<ClusterNetwork node CIDR block> \
+#     --env-var PEERING_NAME=<v2 Peering name> \
+#     --env-var K8S_VERSION=<Kubernetes minor version, e.g. 1.32>
+#
+# Everything else is a stack variable. Set the ones without a default for the
+# instance before deploying, e.g.:
+#
+#   wf set var v2MigrationRoutes -w <workspace> -e <environment> -i <instance> --value '[...]'
+#
+# See README.md for each value and where to read it in your v2 objects.
+
+vars:
+  - name: v2MigrationRoutes
+    description: The ClusterNetwork's spec.routes, as name, cidr_block, next_hop_type and next_hop_ip
+    type: json
+  - name: v2MigrationNodePools
+    description: One entry per v2 NodePool, keyed by its cloudResourceName (the AKS agent pool name)
+    type: json
+  - name: v2MigrationDefaultPoolName
+    description: The node pool to treat as the cluster's default pool, normally the system pool. It must exist on the cluster
+    type: string
+  - name: v2MigrationDnsResolverIps
+    description: The ClusterNetwork's spec.providerDetails.azure.dnsResolverIPAddresses. Empty for Azure-provided DNS
+    type: list(string)
+    defaultValue: []
+  - name: v2MigrationSkuTier
+    description: The cluster's AKS SKU tier, Free or Standard
+    type: string
+    defaultValue: Standard
+  - name: v2MigrationNodeOsUpgradeChannel
+    description: The cluster's node OS upgrade channel, e.g. NodeImage or Unmanaged
+    type: string
+    defaultValue: NodeImage
+  - name: v2MigrationImportExisting
+    description: Adopt the existing resources with import blocks
+    type: bool
+    defaultValue: true
+  - name: v2MigrationFreshCreate
+    description: Build a new v2-shaped copy instead, to rehearse the adoption
+    type: bool
+    defaultValue: false
+  - name: v2MigrationHubVnetName
+    description: The hub virtual network a rehearsal copy's peering connects to. Unused when adopting
+    type: string
+    defaultValue: ""
+  - name: v2MigrationHubResourceGroupName
+    description: The hub virtual network's resource group. Unused when adopting
+    type: string
+    defaultValue: ""
+
+components:
+  network:
+    type: CloudResource
+    plan: file:plans/v2-network.yaml
+    inputs:
+    - name: network_name
+      value: ${NETWORK_NAME}
+    - name: location
+      value: ${LOCATION}
+    - name: node_cidr
+      value: ${NODE_CIDR}
+    - name: dns_resolver_ips
+      value: ${{ .Vars.v2MigrationDnsResolverIps }}
+    - name: routes
+      value: ${{ .Vars.v2MigrationRoutes }}
+    - name: import_existing
+      value: ${{ .Vars.v2MigrationImportExisting }}
+    - name: fresh_create
+      value: ${{ .Vars.v2MigrationFreshCreate }}
+
+  # The spoke side of the v2 Peering to the hub. v2 created it; the hub side is
+  # outside Wayfinder.
+  peering:
+    type: CloudResource
+    plan: file:plans/v2-peering.yaml
+    needs: [network]
+    inputs:
+    - name: network_name
+      value: ${NETWORK_NAME}
+    - name: location
+      value: ${LOCATION}
+    - name: peering_name
+      value: ${PEERING_NAME}
+    - name: import_existing
+      value: ${{ .Vars.v2MigrationImportExisting }}
+    - name: fresh_create
+      value: ${{ .Vars.v2MigrationFreshCreate }}
+    - name: hub_vnet_name
+      value: ${{ .Vars.v2MigrationHubVnetName }}
+    - name: hub_resource_group_name
+      value: ${{ .Vars.v2MigrationHubResourceGroupName }}
+
+  cluster:
+    type: CloudResource
+    plan: file:plans/v2-aks-cluster.yaml
+    # The peering first: a cluster that routes its egress through the hub needs
+    # the peering when its nodes boot.
+    needs: [network, peering]
+    inputs:
+    - name: cluster_name
+      value: ${CLUSTER_NAME}
+    - name: network_name
+      value: ${NETWORK_NAME}
+    - name: location
+      value: ${LOCATION}
+    - name: kubernetes_version
+      value: ${K8S_VERSION}
+    - name: sku_tier
+      value: ${{ .Vars.v2MigrationSkuTier }}
+    - name: node_os_upgrade_channel
+      value: ${{ .Vars.v2MigrationNodeOsUpgradeChannel }}
+    - name: node_pools
+      value: ${{ .Vars.v2MigrationNodePools }}
+    - name: default_pool_name
+      value: ${{ .Vars.v2MigrationDefaultPoolName }}
+    - name: import_existing
+      value: ${{ .Vars.v2MigrationImportExisting }}
+    - name: fresh_create
+      value: ${{ .Vars.v2MigrationFreshCreate }}
