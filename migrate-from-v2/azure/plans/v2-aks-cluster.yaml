@@ -503,16 +503,26 @@ spec:
             tags = local.wf_tags
 
             lifecycle {
-              # v2 never set the default pool's upgrade settings, so AKS chose them
-              # (max_surge 10% today), and the plan adopts whatever is live. Without
-              # this, adoption plans to clear them.
+              # Settings v2 never set, which the plan adopts as they are live:
+              # - the default pool's upgrade settings and OS disk type, which AKS
+              #   chose (max_surge 10%; an ephemeral OS disk where the VM size allows
+              #   one). azurerm's defaults differ, and a different disk type would
+              #   replace the cluster.
+              # - add-ons enabled outside v2, often by Azure Policy: Azure Policy
+              #   itself, Microsoft Defender and Container Insights. Without this,
+              #   adoption plans to turn them off.
+              # node_count is ignored only when the pool autoscales, decided at render
+              # time because ignore_changes cannot be dynamic.
+              ignore_changes = [
+                default_node_pool[0].upgrade_settings,
+                default_node_pool[0].os_disk_type,
           ${{- if $defaultAutoscaling }}
-              # node_count is render-time gated: ignore_changes cannot be dynamic, and
-              # node_count is only unowned when the pool autoscales.
-              ignore_changes = [default_node_pool[0].upgrade_settings, default_node_pool[0].node_count]
-          ${{- else }}
-              ignore_changes = [default_node_pool[0].upgrade_settings]
+                default_node_pool[0].node_count,
           ${{- end }}
+                azure_policy_enabled,
+                microsoft_defender,
+                oms_agent,
+              ]
 
               precondition {
                 condition     = !(local.import_existing && local.fresh_create)
@@ -573,12 +583,18 @@ spec:
             node_labels          = length(try(each.value.labels, {})) > 0 ? each.value.labels : null
             node_taints          = length(local.pool_taints[each.key]) > 0 ? local.pool_taints[each.key] : null
 
-            # node_count stays MANAGED (no autoscaler owns it) — hence no lifecycle
-            # ignore_changes on this variant.
+            # node_count stays MANAGED (no autoscaler owns it), so it is not in this
+            # variant's ignore_changes.
             auto_scaling_enabled = false
             node_count           = each.value.size
 
             tags = local.wf_tags
+
+            lifecycle {
+              # AKS chose the OS disk type; v2 never set it, and changing it replaces
+              # the pool.
+              ignore_changes = [os_disk_type]
+            }
           }
 
           resource "azurerm_kubernetes_cluster_node_pool" "autoscaling" {
@@ -605,7 +621,8 @@ spec:
             tags = local.wf_tags
 
             lifecycle {
-              ignore_changes = [node_count]
+              # The autoscaler owns node_count; AKS chose the OS disk type.
+              ignore_changes = [node_count, os_disk_type]
             }
           }
       - name: roleassignment.tf

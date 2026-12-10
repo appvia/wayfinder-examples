@@ -34,6 +34,10 @@ vars:
     description: The ClusterNetwork's spec.providerDetails.azure.dnsResolverIPAddresses. Empty for Azure-provided DNS
     type: list(string)
     defaultValue: []
+  - name: v2MigrationServiceCidr
+    description: The cluster's service CIDR, from the ClusterPlan's network.aksServicesNetwork. It cannot change without replacing the cluster
+    type: string
+    defaultValue: 172.16.0.0/16
   - name: v2MigrationSkuTier
     description: The cluster's AKS SKU tier, Free or Standard
     type: string
@@ -116,6 +120,8 @@ components:
       value: ${LOCATION}
     - name: kubernetes_version
       value: ${K8S_VERSION}
+    - name: service_cidr
+      value: ${{ .Vars.v2MigrationServiceCidr }}
     - name: sku_tier
       value: ${{ .Vars.v2MigrationSkuTier }}
     - name: node_os_upgrade_channel
