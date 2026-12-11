@@ -10,7 +10,6 @@ description: Brings a network and private AKS cluster that Wayfinder v2 built un
 #     --env-var CLUSTER_NAME=<Cluster spec.cloudResourceName> \
 #     --env-var LOCATION=<location> \
 #     --env-var NODE_CIDR=<ClusterNetwork node CIDR block> \
-#     --env-var PEERING_NAME=<v2 Peering name> \
 #     --env-var K8S_VERSION=<Kubernetes minor version, e.g. 1.32>
 #
 # Everything else is a stack variable. Set the ones without a default for the
@@ -30,10 +29,22 @@ vars:
   - name: v2MigrationDefaultPoolName
     description: The node pool to treat as the cluster's default pool, normally the system pool. It must exist on the cluster
     type: string
+  - name: v2MigrationManagePeering
+    description: Adopt the spoke side of the v2 Peering to the hub. Set false where the peering was made outside v2, so it stays outside Wayfinder too
+    type: bool
+    defaultValue: true
+  - name: v2MigrationPeeringName
+    description: The v2 Peering's name, which v2 used for the Azure peering. Needed when v2MigrationManagePeering is true
+    type: string
+    defaultValue: ""
   - name: v2MigrationDnsResolverIps
     description: The ClusterNetwork's spec.providerDetails.azure.dnsResolverIPAddresses. Empty for Azure-provided DNS
     type: list(string)
     defaultValue: []
+  - name: v2MigrationServiceCidr
+    description: The cluster's service CIDR, from the ClusterPlan's network.aksServicesNetwork. It cannot change without replacing the cluster
+    type: string
+    defaultValue: 172.16.0.0/16
   - name: v2MigrationSkuTier
     description: The cluster's AKS SKU tier, Free or Standard
     type: string
@@ -80,7 +91,7 @@ components:
       value: ${{ .Vars.v2MigrationFreshCreate }}
 
   # The spoke side of the v2 Peering to the hub. v2 created it; the hub side is
-  # outside Wayfinder.
+  # outside Wayfinder. With v2MigrationManagePeering false, this manages nothing.
   peering:
     type: CloudResource
     plan: file:plans/v2-peering.yaml
@@ -90,8 +101,10 @@ components:
       value: ${NETWORK_NAME}
     - name: location
       value: ${LOCATION}
+    - name: enabled
+      value: ${{ .Vars.v2MigrationManagePeering }}
     - name: peering_name
-      value: ${PEERING_NAME}
+      value: ${{ .Vars.v2MigrationPeeringName }}
     - name: import_existing
       value: ${{ .Vars.v2MigrationImportExisting }}
     - name: fresh_create
@@ -116,6 +129,8 @@ components:
       value: ${LOCATION}
     - name: kubernetes_version
       value: ${K8S_VERSION}
+    - name: service_cidr
+      value: ${{ .Vars.v2MigrationServiceCidr }}
     - name: sku_tier
       value: ${{ .Vars.v2MigrationSkuTier }}
     - name: node_os_upgrade_channel
