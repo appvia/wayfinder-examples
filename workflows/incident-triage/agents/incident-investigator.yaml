@@ -260,11 +260,11 @@ spec:
         - aws___read_documentation
         - aws___get_regional_availability
 
-  # The model the agent runs on, as "<provider>:<model>". A plain "anthropic"
-  # resolves to your tenant's own AIProvider of that name if you define one, and
-  # to Wayfinder-provided inference otherwise. Prompt caching is on by default.
-  # A workflow task can run the agent on a different model without editing it:
-  # set spec.tasks.<task>.ai.model, e.g. "anthropic:sonnet-4.6".
+  # The model the agent runs on, as "<provider>:<model>". "wayfinder/anthropic"
+  # is Wayfinder's own provider. To use one your tenant has connected, write its
+  # name without the prefix, e.g. "anthropic:haiku-4.5". Prompt caching is on by
+  # default. A workflow task can run the agent on a different model without
+  # editing it: set spec.tasks.<task>.ai.model, e.g. "wayfinder/anthropic:sonnet-5".
   defaultModel:
-    model: anthropic:haiku-4.5
+    model: wayfinder/anthropic:haiku-4.5
     effort: low

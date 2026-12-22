@@ -76,7 +76,7 @@ For the narrative walkthrough of how these pieces fit together, see
   you want issues opened in. See
   [GitHub](https://on.wayfinder.run/docs/integrations/11-github).
 - That repository **connected to `my-team` at `write`**: on the workspace in the
-  portal, choose **Connect repositories**, confirm who you are on GitHub, and
+  portal, choose **Connect repository**, sign in to GitHub when asked, and
   pick it. Wayfinder sets the connection's access from your own GitHub role on
   the repository — `write` needs Maintain or Admin — so this is done through
   GitHub and cannot be applied from a file. The agent only reads it; `write` is
@@ -283,8 +283,8 @@ workflow needs `deployer` or `workspace.member` in `my-team`.
   connection, and run one agent per service, each naming its own connection.
 - **This example stores a Slack token.** GitHub is reached through an App
   installation, so nothing is stored for it. The Slack bot token here lives in an
-  `ExternalIdentity`; to store none, turn on Wayfinder's Slack integration and
-  point `notify_slack` at the `slack-api` web API it creates — see the
+  `ExternalIdentity`; to store none, connect Wayfinder's Slack integration and
+  write a web API that posts as @Wayfinder — see the
   [worked example](https://on.wayfinder.run/docs/integrations/09-incident-triage).
 - **The investigation is bounded at 60 model turns** — the agent's
   `spec.limits.maxTurns` (unset, it is 200, and 1,000 is the ceiling). An

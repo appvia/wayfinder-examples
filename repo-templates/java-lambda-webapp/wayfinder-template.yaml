@@ -50,15 +50,6 @@ inputs:
     refType:
       kind: Environment
 
-  - name: region
-    description: >-
-      AWS region this service deploys into. AWS has no default, so a deployment
-      without one fails on its first resource.
-    type: string
-    optional: true
-    defaultValue: "eu-west-2"
-    pattern: "^[a-z]{2}-[a-z]+-[0-9]$"
-
 # What the scaffolded repository needs in Wayfinder before its pipelines can sign
 # in: one service account per deployment environment, each trusted only by a
 # workflow run in THIS repository whose job declares that environment - so the
@@ -126,8 +117,6 @@ repository:
   variables:
     - name: WAYFINDER_SERVER
       value: ${{ .Wayfinder.Server }}
-    - name: WF_REGION
-      value: ${{ .Inputs.region }}
 
     - name: WAYFINDER_SERVICE_ACCOUNT
       value: ${{ .ServiceAccounts.previewDeployer.Ref }}

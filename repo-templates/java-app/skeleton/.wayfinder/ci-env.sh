@@ -14,7 +14,7 @@
 #   WAYFINDER_TENANT, WAYFINDER_WORKSPACE, WAYFINDER_ENVIRONMENT
 #   WAYFINDER_SERVICE_ACCOUNT  the CLI authenticates with this implicitly
 #   WF_INSTANCE                the stack instance for this stage
-#   WF_DEPLOY_ARGS_FILE        --target/--identity/--region/--dns-zone flags
+#   WF_DEPLOY_ARGS_FILE        --connection/--dns-zone flags
 #   plus everything in .wayfinder/ci.env
 set -euo pipefail
 
@@ -65,18 +65,16 @@ fi
 args_file="${RUNNER_TEMP:-/tmp}/wf-deploy-args"
 : >"${args_file}"
 
-# A cluster in the workspace and environment already selected above, narrowed to
-# a namespace named after the instance so each deployment is isolated.
-if [[ -n "${WF_HOST_CLUSTER:-}" ]]; then
-  printf '%s\n' "--target" "k8s:${WF_HOST_CLUSTER}:${instance}" >>"${args_file}"
+# The environment's Kubernetes connection, which the workload deploys through. A
+# new stack instance has to name one. Connect it with a namespace prefix, so
+# Wayfinder gives each instance a namespace of its own.
+if [[ -n "${WF_KUBERNETES_CONNECTION:-}" ]]; then
+  printf '%s\n' "--connection" "k8s=${WF_KUBERNETES_CONNECTION}" >>"${args_file}"
 fi
-# The cloud identity Wayfinder provisions cloud resources through. Wayfinder
-# reads the account it reaches, so no separate --target is needed for the cloud.
-if [[ -n "${WF_IDENTITY:-}" ]]; then
-  printf '%s\n' "--identity" "${WF_IDENTITY}" >>"${args_file}"
-fi
-if [[ -n "${WF_REGION:-}" ]]; then
-  printf '%s\n' "--region" "${WF_REGION}" >>"${args_file}"
+# The environment's Terraform connection, which cloud resources deploy through.
+# Wayfinder chooses it when the environment has only one for the stack's cloud.
+if [[ -n "${WF_TERRAFORM_CONNECTION:-}" ]]; then
+  printf '%s\n' "--connection" "cloud=${WF_TERRAFORM_CONNECTION}" >>"${args_file}"
 fi
 if [[ -n "${WF_DNS_ZONE:-}" ]]; then
   printf '%s\n' "--dns-zone" "${WF_DNS_ZONE}" >>"${args_file}"

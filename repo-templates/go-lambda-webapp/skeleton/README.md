@@ -76,7 +76,6 @@ your `RELEASE` is not in ECR yet and `go` and `node` to build it: `pushimage`,
 ```bash
 wf up -f Wayfinder.yaml -i ${{ .Inputs.serviceName }}-dev \
   -w <workspace> -e <environment> \
-  --identity <workspace>/<environment>/aws-<environment> --region <region> \
   --env-var RELEASE=$(git describe --always --dirty)
 ```
 
@@ -111,14 +110,18 @@ something to build, which the runner already has.
 
 ### What CI needs
 
-Nothing to set up by hand. Wayfinder created one service account per
-environment, the `preview`, `develop` and `production` GitHub environments, and
-these variables, when it created this repository:
+A Terraform connection in each Wayfinder environment it deploys to, which names
+the AWS account and region and the identity Wayfinder deploys as. If an
+environment has none, `wf connect terraform -w <workspace> -e <environment>`
+makes one with your own AWS sign-in.
+
+Wayfinder set up the rest when it created this repository: one service account
+per environment, the `preview`, `develop` and `production` GitHub environments,
+and these variables:
 
 | Variable | Set on | |
 | --- | --- | --- |
 | `WAYFINDER_SERVER` | The repository | Your Wayfinder API URL |
-| `WF_REGION` | The repository | The AWS region to deploy into, e.g. `eu-west-2` |
 | `WAYFINDER_SERVICE_ACCOUNT` | Each environment | The account that job signs in as, as `tenant:workspace:name` |
 | `WAYFINDER_ENVIRONMENT` | Each environment | The Wayfinder environment that job deploys to |
 
@@ -134,10 +137,10 @@ Two more variables are yours, and neither is required:
 
 | Variable | |
 | --- | --- |
-| `WF_IDENTITY` | The cloud identity Wayfinder deploys through. Without it, `<workspace>/<environment>/aws-<environment>`, which is what an account vend creates |
+| `WF_TERRAFORM_CONNECTION` | The Terraform connection Wayfinder deploys through. Needed only where an environment has more than one to AWS |
 | `WF_DNS_ZONE` | Without one the web app answers on CloudFront's own `*.cloudfront.net` domain |
 
 Set either on the repository and every deployment uses it; set it on one
 environment as well and that environment uses its own, because an environment's
-value wins over the repository's. `WF_REGION` behaves the same way, so
-production can deploy to a different region from `develop`.
+value wins over the repository's. The account and region come from the
+connection, so production can deploy to different ones from `develop`.

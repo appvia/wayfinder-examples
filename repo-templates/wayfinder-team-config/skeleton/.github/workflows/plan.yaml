@@ -35,10 +35,10 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     # The Wayfinder toolbox, which already carries `wf`, `jq` and `yq`, so no step
-    # here downloads any of them. This tag tracks the develop instance these
-    # templates are tested against, so the CLI matches the server it talks to.
+    # here downloads any of them. Its latest tag is the current release, so the
+    # CLI matches the server it talks to.
     container:
-      image: quay.io/appvia-wf-dev/wftoolbox:latest
+      image: public.ecr.aws/appvia-wayfinder/wftoolbox:latest
     # A container job's default shell is `sh`, not the `bash` a runner gives you,
     # and both of this job's script steps build their arguments in an array - which
     # `sh` rejects outright with a syntax error rather than misreading it.
@@ -68,16 +68,14 @@ jobs:
           set -euo pipefail
 
           for env in $(yq -r '.environments | keys | .[]' environments.yaml); do
-            if ! wf get externalidentity "aws-${env}" -w "${WF_WORKSPACE}" -e "${env}" >/dev/null 2>&1; then
-              echo "::notice::${env} has no vended account yet - ask your platform team to vend one against it"
+            if ! wf get terraformconnection "aws-${env}" -w "${WF_WORKSPACE}" -e "${env}" >/dev/null 2>&1; then
+              echo "::notice::${env} has no Terraform connection aws-${env} yet - ask your platform team to vend an account against it"
               continue
             fi
 
-            region=$(yq -r ".environments.\"${env}\".region" environments.yaml)
             wf deploy -f access/Wayfinder.yaml -i access \
               -w "${WF_WORKSPACE}" -e "${env}" \
-              --identity "${WF_WORKSPACE}/${env}/aws-${env}" \
-              --region "${region}" \
+              --connection "cloud=aws-${env}" \
               --dry-run --non-interactive
           done
 

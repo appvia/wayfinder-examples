@@ -87,7 +87,7 @@ jobs:
     # is what the develop service account credential trusts.
     environment: develop
     container:
-      image: ${{ vars.WF_TOOLBOX_IMAGE || 'quay.io/appvia-wayfinder/wftoolbox:latest' }}
+      image: ${{ vars.WF_TOOLBOX_IMAGE || 'public.ecr.aws/appvia-wayfinder/wftoolbox:latest' }}
     env:
       WAYFINDER_SERVER: ${{ vars.WF_SERVER }}
     steps:
@@ -97,9 +97,8 @@ jobs:
         run: .wayfinder/ci-env.sh develop
         env:
           WF_WORKSPACE_VAR: ${{ vars.WF_WORKSPACE }}
-          WF_HOST_CLUSTER: ${{ vars.WF_HOST_CLUSTER }}
-          WF_IDENTITY: ${{ vars.WF_IDENTITY }}
-          WF_REGION: ${{ vars.WF_REGION }}
+          WF_KUBERNETES_CONNECTION: ${{ vars.WF_KUBERNETES_CONNECTION }}
+          WF_TERRAFORM_CONNECTION: ${{ vars.WF_TERRAFORM_CONNECTION }}
           WF_DNS_ZONE: ${{ vars.WF_DNS_ZONE }}
 
       - name: Deploy

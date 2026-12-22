@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     container:
-      image: ${{ vars.WF_TOOLBOX_IMAGE || 'quay.io/appvia-wayfinder/wftoolbox:latest' }}
+      image: ${{ vars.WF_TOOLBOX_IMAGE || 'public.ecr.aws/appvia-wayfinder/wftoolbox:latest' }}
     env:
       WAYFINDER_SERVER: ${{ vars.WF_SERVER }}
     steps:
@@ -116,11 +116,10 @@ jobs:
         run: .wayfinder/ci-env.sh prod
         env:
           WF_WORKSPACE_VAR: ${{ vars.WF_WORKSPACE }}
-          # Production may live on a different cluster, identity or DNS zone.
+          # Production's connections and DNS zone may have names of their own.
           # Each falls back to the shared value when no _PROD override is set.
-          WF_HOST_CLUSTER: ${{ vars.WF_HOST_CLUSTER_PROD || vars.WF_HOST_CLUSTER }}
-          WF_IDENTITY: ${{ vars.WF_IDENTITY_PROD || vars.WF_IDENTITY }}
-          WF_REGION: ${{ vars.WF_REGION_PROD || vars.WF_REGION }}
+          WF_KUBERNETES_CONNECTION: ${{ vars.WF_KUBERNETES_CONNECTION_PROD || vars.WF_KUBERNETES_CONNECTION }}
+          WF_TERRAFORM_CONNECTION: ${{ vars.WF_TERRAFORM_CONNECTION_PROD || vars.WF_TERRAFORM_CONNECTION }}
           WF_DNS_ZONE: ${{ vars.WF_DNS_ZONE_PROD || vars.WF_DNS_ZONE }}
 
       - name: Verify the Wayfinder identity

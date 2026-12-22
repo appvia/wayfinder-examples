@@ -15,9 +15,9 @@
 # It lives at the tenant, as does the WebAPI that names it, so anyone who may
 # call that WebAPI — including the workflow's notify_slack task — sends with it.
 #
-# Rather not store a Slack token at all? Turn on Wayfinder's Slack integration
-# and use the slack-api WebAPI it creates instead, which posts as @Wayfinder
-# with your tenant's Slack connection — see the incident-triage docs.
+# Rather not store a Slack token at all? Connect Wayfinder's Slack integration and
+# set auth.chatProvider: slack on a WebAPI at the tenant, which then posts as
+# @Wayfinder with your tenant's Slack connection — see the incident-triage docs.
 apiVersion: integrations/v3.1
 kind: ExternalIdentity
 metadata:

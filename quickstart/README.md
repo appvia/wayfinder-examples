@@ -62,79 +62,65 @@ The flow is identical on both clouds. Pick your cloud's folder, then:
 
 ### AWS
 
-> Use the **same region** everywhere below. The bucket is named `wf-tfstate-<account-id>`
-> unless you pass `--bucket` to name it yourself; either way it must be globally unique
-> across all of AWS.
+> Use the **same region** everywhere below. Wayfinder names the state bucket itself,
+> `wf-tfstate-<account-id>`, and adds a short suffix if someone else already has that name.
 
 ```bash
 cd aws
 
-# 1. Create a workspace and environment (a fresh tenant has none). The cloud identity
-#    lives in the workspace: anyone holding deployer there can deploy with it.
+# 1. Create a workspace and environment (a fresh tenant has none). The Terraform connection
+#    and its identity live in the environment: anyone holding deployer there can deploy.
 wf create workspace quickstart --key qstr
 wf use workspace qstr
 wf create environment dev -w qstr
 wf use env dev
 
-# 2. Connect your cloud — in the workspace, with provisioning permissions.
-#    AdministratorAccess is demo-only; bind a scoped policy set for anything real.
-wf setup cloudaccess --cloud aws \
-  --external-identity aws-quickstart \
-  -w qstr \
-  --aws-account 123456789012 --region REGION \
-  --aws-policy arn:aws:iam::aws:policy/AdministratorAccess \
-  --apply
+# 2. Connect Terraform to the dev environment, with your own AWS sign-in. It saves the
+#    connection, makes the IAM role it signs in as and the bucket its Terraform/OpenTofu
+#    state lives in, attaches the policy --aws-policy names, and checks it all. Terraform's
+#    own rights cover only its state, so the policy is what lets it deploy.
+#    AdministratorAccess is demo-only; name a scoped policy set for anything real.
+#    wf up refuses to deploy cloud resources until the environment is connected.
+wf connect terraform -w qstr -e dev --account 123456789012 --region REGION \
+  --aws-policy AdministratorAccess
 
-# 3. Create the bucket this account's Terraform/OpenTofu state lives in, and let the
-#    identity from step 2 use it. Step 2 prints this command for you when it finishes.
-wf setup statestore --cloud-account aws:123456789012 --region REGION --apply
-
-# 4. Register the plans (once per tenant, or after a version bump)
+# 3. Register the plans (once per tenant, or after a version bump)
 wf apply -f ./plans/
 
-# 5. Deploy — a new instance needs the cloud target (match step 2's region).
-wf up -f ./Wayfinder.yaml -i hello \
-  --identity qstr/aws-quickstart \
-  --region REGION
+# 4. Deploy — through dev's only Terraform connection, so nothing else to name.
+wf up -f ./Wayfinder.yaml -i hello
 ```
 
 ### Azure
 
-> Run `az login` first. The storage account holding the state is named for your subscription
-> unless you pass `--storage-account`, which must be globally unique across all of Azure and
-> **3–24 lowercase letters/numbers only**. Use the **same region** everywhere.
+> Run `az login` first. Wayfinder names the storage account holding the state itself, from
+> your subscription. Use the **same region** everywhere.
 
 ```bash
 cd azure
 
-# 1. Create a workspace and environment (a fresh tenant has none). The cloud identity
-#    lives in the workspace: anyone holding deployer there can deploy with it.
+# 1. Create a workspace and environment (a fresh tenant has none). The Terraform connection
+#    and its identity live in the environment: anyone holding deployer there can deploy.
 wf create workspace quickstart --key qstr
 wf use workspace qstr
 wf create environment dev -w qstr
 wf use env dev
 
-# 2. Connect your cloud — in the workspace, with provisioning permissions.
-#    Owner is demo-only; for anything real bind Contributor + User Access Administrator.
-wf setup cloudaccess --cloud azure \
-  --external-identity azure-quickstart \
-  -w qstr \
-  --azure-subscription 00000000-0000-0000-0000-000000000000 --region uksouth \
-  --azure-role Owner \
-  --apply
+# 2. Connect Terraform to the dev environment, with your own Azure sign-in. It saves the
+#    connection, makes the managed identity it signs in as and the container its
+#    Terraform/OpenTofu state lives in, assigns the role --azure-role names on the
+#    subscription, and checks it all. Terraform's own rights cover only its state, so the
+#    role is what lets it deploy. Owner is demo-only; for anything real assign Contributor
+#    and User Access Administrator, repeating --azure-role.
+#    wf up refuses to deploy cloud resources until the environment is connected.
+wf connect terraform -w qstr -e dev --subscription 00000000-0000-0000-0000-000000000000 --region uksouth \
+  --azure-role Owner
 
-# 3. Create the container this subscription's Terraform/OpenTofu state lives in, and let
-#    the identity from step 2 use it. Step 2 prints this command for you when it finishes.
-wf setup statestore \
-  --cloud-account azure:00000000-0000-0000-0000-000000000000 --region uksouth --apply
-
-# 4. Register the plans (once per tenant, or after a version bump)
+# 3. Register the plans (once per tenant, or after a version bump)
 wf apply -f ./plans/
 
-# 5. Deploy — a new instance needs the cloud target (match step 2's region).
-wf up -f ./Wayfinder.yaml -i hello \
-  --identity qstr/azure-quickstart \
-  --region uksouth
+# 4. Deploy — through dev's only Terraform connection, so nothing else to name.
+wf up -f ./Wayfinder.yaml -i hello
 ```
 
 ## Prove the wiring
@@ -170,19 +156,15 @@ your own published image (the quick-start image's source is in `azure/image/`).
 # Remove the deployment (function, store, and the identity created for them)
 wf down -i hello
 
-# Optional: remove the cloud-side setup from steps 2 and 3 — re-run each with --remove.
-# The state bucket must be empty (it is, once `wf down` has removed the deployment) and its
-# name given in full, since deleting it destroys the record of anything still deployed.
+# Optional: remove the setup from steps 2 and 3. Disconnecting Terraform removes the
+# connection's identity and, with your own cloud sign-in, the role or managed identity
+# Wayfinder made for it. --delete-state-store deletes the state store as well. The state
+# bucket must be empty (it is, once `wf down` has removed the deployment) and its name given
+# in full, because deleting it destroys the record of anything still deployed.
 # AWS:
-wf setup cloudaccess --cloud aws --external-identity aws-quickstart -w qstr \
-  --aws-account 123456789012 --region REGION --remove
-wf setup statestore --cloud-account aws:123456789012 --remove \
-  --delete-state-bucket wf-tfstate-123456789012
-# Azure:
-wf setup cloudaccess --cloud azure --external-identity azure-quickstart -w qstr \
-  --azure-subscription 00000000-0000-0000-0000-000000000000 --region uksouth --remove
-wf setup statestore --cloud-account azure:00000000-0000-0000-0000-000000000000 --remove \
-  --delete-state-bucket tfstate
+wf disconnect terraform -w qstr -e dev --delete-state-store=wf-tfstate-123456789012
+# Azure, naming the storage account and container:
+wf disconnect terraform -w qstr -e dev --delete-state-store=<storage-account>/tfstate
 ```
 
 ## Note on getting your code running

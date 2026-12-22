@@ -26,7 +26,6 @@
 #
 # Deploy it yourself with:
 #   wf up -f Wayfinder.yaml -i ${{ .Inputs.serviceName }}-dev -w <workspace> -e <environment> \
-#     --identity <workspace>/<environment>/aws-<environment> --region <region> \
 #     --env-var RELEASE=$(git describe --always --dirty)
 #
 # `git describe --always --dirty` gives a changed tree its own RELEASE, so the
@@ -63,7 +62,7 @@ components:
   # someone else built. Set FORCE_BUILD=1 in your environment to build anyway.
   #
   # `withAccess` names a target on the deployment rather than a component, so
-  # this action runs with the deployment identity's own credentials — the same
+  # this action runs with the Terraform connection's own credentials — the same
   # identity Terraform uses, and no access key anywhere.
   pushimage:
     type: LocalAction

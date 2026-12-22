@@ -91,7 +91,7 @@ jobs:
     name: Validate stack
     runs-on: ubuntu-latest
     container:
-      image: ${{ vars.WF_TOOLBOX_IMAGE || 'quay.io/appvia-wayfinder/wftoolbox:latest' }}
+      image: ${{ vars.WF_TOOLBOX_IMAGE || 'public.ecr.aws/appvia-wayfinder/wftoolbox:latest' }}
     env:
       WAYFINDER_SERVER: ${{ vars.WF_SERVER }}
     steps:
@@ -102,9 +102,8 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           WF_WORKSPACE_VAR: ${{ vars.WF_WORKSPACE }}
-          WF_HOST_CLUSTER: ${{ vars.WF_HOST_CLUSTER }}
-          WF_IDENTITY: ${{ vars.WF_IDENTITY }}
-          WF_REGION: ${{ vars.WF_REGION }}
+          WF_KUBERNETES_CONNECTION: ${{ vars.WF_KUBERNETES_CONNECTION }}
+          WF_TERRAFORM_CONNECTION: ${{ vars.WF_TERRAFORM_CONNECTION }}
           WF_DNS_ZONE: ${{ vars.WF_DNS_ZONE }}
 
       # Plans the deployment server-side and applies none of it. Note that when
@@ -129,7 +128,7 @@ jobs:
     if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     container:
-      image: ${{ vars.WF_TOOLBOX_IMAGE || 'quay.io/appvia-wayfinder/wftoolbox:latest' }}
+      image: ${{ vars.WF_TOOLBOX_IMAGE || 'public.ecr.aws/appvia-wayfinder/wftoolbox:latest' }}
     env:
       WAYFINDER_SERVER: ${{ vars.WF_SERVER }}
     steps:
@@ -140,9 +139,8 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           WF_WORKSPACE_VAR: ${{ vars.WF_WORKSPACE }}
-          WF_HOST_CLUSTER: ${{ vars.WF_HOST_CLUSTER }}
-          WF_IDENTITY: ${{ vars.WF_IDENTITY }}
-          WF_REGION: ${{ vars.WF_REGION }}
+          WF_KUBERNETES_CONNECTION: ${{ vars.WF_KUBERNETES_CONNECTION }}
+          WF_TERRAFORM_CONNECTION: ${{ vars.WF_TERRAFORM_CONNECTION }}
           WF_DNS_ZONE: ${{ vars.WF_DNS_ZONE }}
 
       - name: Deploy the preview instance

@@ -1,8 +1,8 @@
 # The roles the team's own Wayfinder identities assume in its vended AWS accounts.
 #
-# Deployed once per environment, through that environment's `aws-<environment>` identity
-# - the one the vend granted to whoever holds `deployer` there. So this reaches exactly
-# the accounts the team was given and nothing else.
+# Deployed once per environment, through that environment's `aws-<environment>` Terraform
+# connection. It signs in as the identity the vend granted to whoever holds `deployer`
+# there, so this reaches exactly the accounts the team was given and nothing else.
 #
 # It runs BEFORE the manifests apply, in both CI jobs. An ExternalIdentity naming a role
 # that does not exist gives up verifying after about ten attempts, and nothing retries
