@@ -17,9 +17,10 @@
 #      CloudResource is planned and pauses for approval. Opt in by setting the
 #      WF_PROD_REQUIRE_APPROVAL variable to `true`.
 #
-# Production can deploy through a different cloud account, region or DNS zone
-# from the rest: set WF_IDENTITY, WF_REGION or WF_DNS_ZONE on the production
-# environment and that value wins over the repository-wide one.
+# Production deploys to the account and region of its own Wayfinder environment's
+# Terraform connection. Where that environment has several, set
+# WF_TERRAFORM_CONNECTION on the production environment, and it wins over the
+# repository-wide value. WF_DNS_ZONE works the same way.
 #
 # The image is built by the stack's `pushimage` component rather than here — see
 # the note at the top of ci.yaml for why that means this job runs on a plain
@@ -75,8 +76,7 @@ jobs:
       WAYFINDER_SERVER: ${{ vars.WAYFINDER_SERVER }}
       WAYFINDER_SERVICE_ACCOUNT: ${{ vars.WAYFINDER_SERVICE_ACCOUNT }}
       WAYFINDER_ENVIRONMENT: ${{ vars.WAYFINDER_ENVIRONMENT }}
-      WF_REGION: ${{ vars.WF_REGION }}
-      WF_IDENTITY: ${{ vars.WF_IDENTITY }}
+      WF_TERRAFORM_CONNECTION: ${{ vars.WF_TERRAFORM_CONNECTION }}
       WF_DNS_ZONE: ${{ vars.WF_DNS_ZONE }}
     steps:
       - uses: actions/checkout@v6
@@ -114,13 +114,16 @@ jobs:
           set -euo pipefail
           source .wayfinder/ci.env
 
-          # The cloud identity sits in the same workspace as the service
-          # account, which is the middle segment of tenant:workspace:name.
+          # The service account's workspace, which is the middle segment of
+          # tenant:workspace:name.
           workspace="$(cut -d: -f2 <<<"${WAYFINDER_SERVICE_ACCOUNT}")"
-          args=(
-            --identity "${WF_IDENTITY:-${workspace}/${WAYFINDER_ENVIRONMENT}/aws-${WAYFINDER_ENVIRONMENT}}"
-            --region "${WF_REGION}"
-          )
+
+          # Wayfinder deploys through the environment's Terraform connection, so
+          # it needs naming only where the environment has more than one.
+          args=()
+          if [[ -n "${WF_TERRAFORM_CONNECTION:-}" ]]; then
+            args+=(--connection "cloud=${WF_TERRAFORM_CONNECTION}")
+          fi
           # Without a zone the web app answers on CloudFront's own
           # *.cloudfront.net domain, which needs no Route53 zone.
           if [[ -n "${WF_DNS_ZONE:-}" ]]; then

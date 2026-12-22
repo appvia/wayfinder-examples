@@ -6,8 +6,7 @@
 #               the deployment. Resolved in dependency order as the deploy runs.
 #
 # Deploy it yourself with:
-#   wf deploy -f Wayfinder.yaml -i ${{ .Stack.Name }}-dev -w <workspace> -e <environment> \
-#     --identity <workspace>/<environment>/aws-<environment> --region <region>
+#   wf deploy -f Wayfinder.yaml -i ${{ .Stack.Name }}-dev -w <workspace> -e <environment>
 #
 # Deploy it once per environment. A second instance in the same environment
 # fails on its security group name rather than creating a second cluster with

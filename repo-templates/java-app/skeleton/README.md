@@ -78,15 +78,19 @@ splits in two:
   | `WF_SERVER` | Wayfinder API URL. |
   | `WF_TOOLBOX_IMAGE` | Image providing the `wf` CLI. Defaults to `public.ecr.aws/appvia-wayfinder/wftoolbox:latest`. |
   | `WF_WORKSPACE` | Workspace to deploy into, for a repository that was written by hand rather than scaffolded. |
-  | `WF_HOST_CLUSTER` | Cluster to deploy the workload to. |
-  | `WF_IDENTITY` | Cloud identity Wayfinder provisions cloud resources through. |
-  | `WF_REGION` | Cloud region. |
+  | `WF_KUBERNETES_CONNECTION` | Kubernetes connection the workload deploys through. |
+  | `WF_TERRAFORM_CONNECTION` | Terraform connection cloud resources deploy through. Needed only where an environment has more than one. |
   | `WF_DNS_ZONE` | DNS zone the service hostname is allocated from. |
-  | `WF_HOST_CLUSTER_PROD`, `WF_IDENTITY_PROD`, `WF_REGION_PROD`, `WF_DNS_ZONE_PROD` | Production overrides. Each falls back to the value above. |
+  | `WF_KUBERNETES_CONNECTION_PROD`, `WF_TERRAFORM_CONNECTION_PROD`, `WF_DNS_ZONE_PROD` | Production overrides. Each falls back to the value above. |
   | `WF_PROD_REQUIRE_APPROVAL` | Set to `true` to make production deploys pause for plan approval. |
   | `WF_EXPECT_INSTANCE_ID` | Guards production against a misconfigured `WF_SERVER`. |
 
 ### What CI needs before it can run
+
+A Kubernetes connection and a Terraform connection in each environment. Make
+them with `wf connect kubernetes`, giving it `--namespace-prefix` so that each
+stack instance gets a namespace of its own, and `wf connect terraform`. Then set
+`WF_KUBERNETES_CONNECTION` to the Kubernetes connection's name.
 
 Three Wayfinder service accounts, one per environment, each trusting a
 different GitHub OIDC subject so a preview credential cannot reach production:

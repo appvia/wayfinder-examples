@@ -51,17 +51,17 @@ them at.
 **A team may grant access within the accounts vended to it, and nowhere else.**
 
 You already hold administrator access in your accounts, through the `aws-<environment>`
-identity the vend created. So declaring more identities into one of them widens nothing:
-an identity can only trust a role you are able to create, in an account you already
-administer. What you still cannot do is reach another team's account or edit the
-platform's identities.
+identity the vend created and the Terraform connection of the same name. So declaring
+more identities into one of them widens nothing: an identity can only trust a role you
+are able to create, in an account you already administer. What you still cannot do is
+reach another team's account or edit the platform's identities.
 
 Two pieces, and a new identity needs both in the same pull request:
 
 | | |
 |---|---|
 | `access/Wayfinder.yaml` | The IAM role, its trust policy and its permissions |
-| `manifests/identities-<environment>.yaml` | The `ExternalIdentity` naming that role, and who may use it |
+| `manifests/identities-<environment>.yaml` | The `ExternalIdentity` naming that role and, for one an AI agent uses, the `AgentConnection` that signs in as it |
 
 The role's name and ARN are decided by the plan, not discovered, so the manifest writes
 them out. When this repository was created after its first account was vended, the

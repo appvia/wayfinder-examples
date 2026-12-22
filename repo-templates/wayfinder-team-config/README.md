@@ -44,10 +44,10 @@ a laptop, this CI or an agent's sandbox, which is why Wayfinder does not enforce
 of its own. An `ExternalIdentity` is only a pointer at a role: one that names a role
 the team could not create stays Unverified and grants nothing.
 
-The identity the vend delivered, `aws-<environment>`, is deliberately not in this
-repository. It was handed to the team, not declared by it, and keeping it out of
-`--prune`'s reach means a bad merge here cannot remove the grant this repository's
-own CI deploys through.
+The identity the vend delivered, `aws-<environment>`, and the Terraform connection of
+the same name that signs in as it are deliberately not in this repository. They were
+handed to the team, not declared by it, and keeping them out of `--prune`'s reach means
+a bad merge here cannot remove what this repository's own CI deploys through.
 
 What the team cannot do at all is *get* an account. Vending stays with the platform
 team, and `environments.yaml` is the record of what this team is asking for.
@@ -85,7 +85,7 @@ and a new identity needs both in the same pull request:
 - **`access/plans/aws-wayfinder-roles.yaml`** creates an IAM role per identity,
   `wf-<workspace>-<environment>-<name>`, trusting only the OIDC subject Wayfinder will
   present for the identity of that name. `access/Wayfinder.yaml` is the stack that
-  deploys it, through the environment's own `aws-<environment>` identity.
+  deploys it, through the environment's own `aws-<environment>` Terraform connection.
 - **`manifests/identities-<environment>.yaml`** creates the `ExternalIdentity` naming
   that role, in the environment whose roles decide who may use it.
 
@@ -98,8 +98,10 @@ adds the identities once the account exists.
 
 The two starters are `aws-readonly` and `module-upgrade-inspector`, the latter for the
 `module-upgrade-prove` AI agent. Both live in the environment, so whoever holds
-`deployer` there (or across the workspace) may use them; an AI agent uses one only when
-its own `spec.access.externalIdentities` names it. Both IAM roles are read-only.
+`deployer` there (or across the workspace) may use them. An AI agent uses one only
+through an agent connection that signs in as it, so the manifest also makes
+`module-upgrade-inspector-<environment>`, which the agent names in its
+`spec.access.connections`. Both IAM roles are read-only.
 
 ## What the CI does
 
@@ -114,8 +116,9 @@ about ten attempts, and nothing retries it afterwards — so a manifest applied 
 would sit unverified until somebody noticed.
 
 Both jobs read `environments.yaml` and skip any environment whose `aws-<environment>`
-identity does not exist yet, printing that it has no vended account. The manifests are
-applied as a directory; an empty identities file is skipped by `wf apply` itself.
+Terraform connection does not exist yet, printing that its account has to be vended.
+The manifests are applied as a directory; an empty identities file is skipped by
+`wf apply` itself.
 
 The plan is trustworthy rather than advisory because of the credential, not the
 command: the CI service account's federated trust is pinned to `refs/heads/main`,
@@ -124,15 +127,36 @@ so a pull-request branch cannot apply even if the workflow were edited to try.
 The CI service account needs nothing beyond what onboarding already gives it.
 `workspace.manager` in the team's workspace includes `deployer` — so it holds
 `deployer` in every environment, which is the role the vend grants the
-`aws-<environment>` identity to — and `externalidentities.management`, which permits
-creating an `ExternalIdentity` at environment scope.
+`aws-<environment>` identity to — and `externalidentities.management` and
+`agentconnections.management`, which permit creating the identities and the agent
+connections.
 
 **This repository does not vend cloud accounts.** An account is granted by the
 platform team, who run their vending workflow against one of your environments.
-It creates an `ExternalIdentity` and grants it to a role; `manifests/bindings.yaml`
-is where you decide who holds that role, so the team still decides who reaches
-what. `environments.yaml` records which account each environment expects, and is
-what you point the platform team at when you need one that does not exist yet.
+It creates an `ExternalIdentity`, grants it to a role, and creates the Terraform
+connection that signs in as it; `manifests/bindings.yaml` is where you decide who holds
+that role, so the team still decides who reaches what. `environments.yaml` records which
+account each environment expects, and is what you point the platform team at when you
+need one that does not exist yet.
+
+`wf connect terraform` needs a person's own cloud sign-in, so a vending workflow applies
+the connection instead. The account's state store has to exist, and the role has to be
+able to read and write it:
+
+```yaml
+apiVersion: integrations/v3
+kind: DeployerConnection
+metadata:
+  name: aws-dev
+  workspace: payments
+  environment: dev
+spec:
+  provider: Terraform
+  terraform:
+    cloudAccountRef: aws:123456789012
+    region: eu-west-2
+    identity: payments/dev/aws-dev
+```
 
 Keeping the vend out of here is why the CI service account needs nothing outside
 its own workspace. A job that invoked the platform's vending workflow would need

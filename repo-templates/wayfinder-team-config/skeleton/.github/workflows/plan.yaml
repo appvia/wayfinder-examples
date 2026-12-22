@@ -68,16 +68,14 @@ jobs:
           set -euo pipefail
 
           for env in $(yq -r '.environments | keys | .[]' environments.yaml); do
-            if ! wf get externalidentity "aws-${env}" -w "${WF_WORKSPACE}" -e "${env}" >/dev/null 2>&1; then
-              echo "::notice::${env} has no vended account yet - ask your platform team to vend one against it"
+            if ! wf get terraformconnection "aws-${env}" -w "${WF_WORKSPACE}" -e "${env}" >/dev/null 2>&1; then
+              echo "::notice::${env} has no Terraform connection aws-${env} yet - ask your platform team to vend an account against it"
               continue
             fi
 
-            region=$(yq -r ".environments.\"${env}\".region" environments.yaml)
             wf deploy -f access/Wayfinder.yaml -i access \
               -w "${WF_WORKSPACE}" -e "${env}" \
-              --identity "${WF_WORKSPACE}/${env}/aws-${env}" \
-              --region "${region}" \
+              --connection "cloud=aws-${env}" \
               --dry-run --non-interactive
           done
 

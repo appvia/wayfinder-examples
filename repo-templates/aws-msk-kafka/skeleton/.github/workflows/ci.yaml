@@ -50,8 +50,7 @@ jobs:
       WAYFINDER_SERVER: ${{ vars.WAYFINDER_SERVER }}
       WAYFINDER_SERVICE_ACCOUNT: ${{ vars.WAYFINDER_SERVICE_ACCOUNT }}
       WAYFINDER_ENVIRONMENT: ${{ vars.WAYFINDER_ENVIRONMENT }}
-      WF_REGION: ${{ vars.WF_REGION }}
-      WF_IDENTITY: ${{ vars.WF_IDENTITY }}
+      WF_TERRAFORM_CONNECTION: ${{ vars.WF_TERRAFORM_CONNECTION }}
     steps:
       - uses: actions/checkout@v6
 
@@ -69,13 +68,15 @@ jobs:
           set -euo pipefail
           source .wayfinder/ci.env
 
-          # The cloud identity sits in the same workspace as the service
-          # account, which is the middle segment of tenant:workspace:name.
-          workspace="$(cut -d: -f2 <<<"${WAYFINDER_SERVICE_ACCOUNT}")"
+          # Wayfinder deploys through the environment's Terraform connection, so
+          # it needs naming only where the environment has more than one.
+          args=()
+          if [[ -n "${WF_TERRAFORM_CONNECTION:-}" ]]; then
+            args+=(--connection "cloud=${WF_TERRAFORM_CONNECTION}")
+          fi
 
           wf deploy --dry-run --non-interactive \
             -i "${WF_STACK_NAME}-pr${PR_NUMBER}" \
             -e "${WAYFINDER_ENVIRONMENT}" \
             -f Wayfinder.yaml \
-            --identity "${WF_IDENTITY:-${workspace}/${WAYFINDER_ENVIRONMENT}/aws-${WAYFINDER_ENVIRONMENT}}" \
-            --region "${WF_REGION}"
+            "${args[@]}"

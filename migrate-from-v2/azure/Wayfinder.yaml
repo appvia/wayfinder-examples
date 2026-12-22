@@ -5,7 +5,6 @@ description: Brings a network and private AKS cluster that Wayfinder v2 built un
 # Names come from the v2 objects, as client variables:
 #
 #   wf up --require-approval -i <instance> -w <workspace> -e <environment> \
-#     --identity <workspace>/<identity> --region <location> \
 #     --env-var NETWORK_NAME=<ClusterNetwork spec.cloudResourceName> \
 #     --env-var CLUSTER_NAME=<Cluster spec.cloudResourceName> \
 #     --env-var LOCATION=<location> \

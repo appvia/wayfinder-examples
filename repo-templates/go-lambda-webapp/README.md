@@ -18,8 +18,8 @@ production.
 
 **Why this one exists beside [`go-app`](../go-app):** `go-app` deploys a Helm
 chart and needs a cluster to deploy it to. A team whose cloud account was vended
-for them has an account, a deployment identity and somewhere to keep Terraform
-state — and no cluster. This template is for that team.
+for them has an account, a Terraform connection to deploy through and somewhere
+to keep Terraform state — and no cluster. This template is for that team.
 
 ## What a repository from it deploys
 

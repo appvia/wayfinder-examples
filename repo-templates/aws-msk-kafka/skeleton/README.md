@@ -97,10 +97,12 @@ Clients connect to `bootstrap_brokers` with SASL/IAM over TLS on port 9098.
   environment deploys to: `Environment=<environment>` and `ManagedBy=Wayfinder`
   on the VPC, `Tier=private` on at least two subnets in different availability
   zones. A VPC you already have works once it and its subnets carry these tags.
-- **A cloud identity per environment** named
-  `<workspace>/<environment>/aws-<environment>`, or set the `WF_IDENTITY`
-  variable on the GitHub environment to the one to use. It must be able to
-  create MSK clusters and security groups.
+- **A Terraform connection per environment**, which names the AWS account and
+  region the cluster deploys to. `wf connect terraform -w <workspace>
+  -e <environment>` makes one with your own AWS sign-in, and asks which IAM
+  policies to give it: it must be able to create MSK clusters and security
+  groups. If the environment has more than one, set the
+  `WF_TERRAFORM_CONNECTION` variable on the GitHub environment to the one to use.
 - **Reviewers on the `production` GitHub environment**, if a tag should wait
   for someone before it deploys. Set `WF_PROD_REQUIRE_APPROVAL=true` to also
   pause on Wayfinder's own approval of the infrastructure plan.
@@ -112,7 +114,6 @@ Wayfinder set these when it created this repository.
 | Variable | Where | What it is |
 | --- | --- | --- |
 | `WAYFINDER_SERVER` | repository | Wayfinder API URL |
-| `WF_REGION` | repository | AWS region, `${{ .Inputs.region }}` |
 | `WAYFINDER_SERVICE_ACCOUNT` | each of `preview`, `develop`, `production` | The service account that environment's jobs sign in as |
 | `WAYFINDER_ENVIRONMENT` | each of `preview`, `develop`, `production` | The Wayfinder environment those jobs deploy to |
 
@@ -120,7 +121,7 @@ Set these yourself if you need them:
 
 | Variable | What it does |
 | --- | --- |
-| `WF_IDENTITY` | Cloud identity to deploy through, instead of `<workspace>/<environment>/aws-<environment>` |
+| `WF_TERRAFORM_CONNECTION` | Terraform connection to deploy through. Needed only where an environment has more than one to AWS |
 | `WF_PROD_REQUIRE_APPROVAL` | `true` pauses a production deploy until the plan is approved with `wf approve cloudresource` |
 | `WF_PROD_APPROVAL_TIMEOUT` | How long to wait at each approval gate |
 | `WF_EXPECT_INSTANCE_ID` | Fails a production deploy that is talking to a different Wayfinder installation |
@@ -129,9 +130,7 @@ Set these yourself if you need them:
 
 ```bash
 wf deploy -f Wayfinder.yaml -i ${{ .Stack.Name }}-develop \
-  -w <workspace> -e ${{ .Inputs.developEnvironment }} \
-  --identity <workspace>/${{ .Inputs.developEnvironment }}/aws-${{ .Inputs.developEnvironment }} \
-  --region ${{ .Inputs.region }}
+  -w <workspace> -e ${{ .Inputs.developEnvironment }}
 ```
 
 Removing it is `wf down -i ${{ .Stack.Name }}-develop -w <workspace> -e ${{ .Inputs.developEnvironment }}`.

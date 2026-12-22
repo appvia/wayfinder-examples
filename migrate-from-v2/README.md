@@ -32,14 +32,23 @@ back a change made through Wayfinder.
 
 ### What you need
 
-- **Terraform state storage** in the subscription, set up once with `wf setup statestore`.
-- **An external identity** for the subscription, for example from `wf setup cloudaccess`, with:
+- **A Terraform connection** in the environment, to the subscription and the network's location. Make
+  it with your own `az login` sign-in:
+
+  ```bash
+  wf connect terraform -w <workspace> -e <environment> \
+    --subscription <subscription ID> --region <location> --azure-role Reader
+  ```
+
+  It makes the managed identity Wayfinder signs in as and, where the subscription has none yet, the
+  state storage. `--azure-role` assigns a role on the whole subscription, so assign the cluster role
+  below to that identity in Azure. The identity needs:
 
   | For | Role |
   | --- | ---- |
   | Planning and importing the network and peering | Reader on the subscription |
   | Planning and importing the cluster | Azure Kubernetes Service Cluster User Role on the cluster |
-  | Terraform state | Storage Blob Data Contributor on the state storage account (`wf setup statestore` grants it) |
+  | Terraform state | Storage Blob Data Contributor on the state storage account (`wf connect terraform` grants it) |
   | Changing anything after adoption | Contributor and User Access Administrator, or narrower roles |
 
   Terraform's AKS resource reads the cluster's user credential on every plan, so the cluster role is
@@ -111,10 +120,13 @@ wf set var v2MigrationDefaultPoolName -w $WS -e $ENV -i $INSTANCE --value pool1
 wf set var v2MigrationPeeringName -w $WS -e $ENV -i $INSTANCE --value <v2 Peering name>
 
 cd migrate-from-v2/azure
-wf up -i $INSTANCE -w $WS -e $ENV --identity $WS/<identity> --region <location> --require-approval \
+wf up -i $INSTANCE -w $WS -e $ENV --require-approval \
   --env-var NETWORK_NAME=... --env-var CLUSTER_NAME=... --env-var LOCATION=... \
   --env-var NODE_CIDR=... --env-var K8S_VERSION=...
 ```
+
+`wf up` deploys through the environment's Terraform connection to Azure. If it has more than one, name
+the one to use with `--connection <name>`.
 
 At each gate, approve or reject from another terminal:
 

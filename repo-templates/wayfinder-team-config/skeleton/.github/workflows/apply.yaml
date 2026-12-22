@@ -6,11 +6,12 @@
 # is destructive and would otherwise prompt.
 #
 # This job does NOT vend cloud accounts. An account is granted by the platform
-# team, who run their vending workflow against one of your environments; the
-# identity it creates is granted to a role, and manifests/bindings.yaml is where
-# you decide who holds that role. Ask for an account the way your platform team
-# asks to be asked — environments.yaml records which account each environment
-# expects, so it is the thing to point them at.
+# team, who run their vending workflow against one of your environments. It makes
+# the Terraform connection `aws-<environment>`, which this job deploys through.
+# Whoever holds `deployer` there may use it, and manifests/bindings.yaml is where
+# you decide who that is. Ask for an account the way your platform team asks to
+# be asked — environments.yaml records which account each environment expects, so
+# it is the thing to point them at.
 #
 # What it DOES do, in an account you already hold, is create the IAM roles the
 # team's own identities assume — access/Wayfinder.yaml. That runs BEFORE the
@@ -76,16 +77,14 @@ jobs:
           set -euo pipefail
 
           for env in $(yq -r '.environments | keys | .[]' environments.yaml); do
-            if ! wf get externalidentity "aws-${env}" -w "${WF_WORKSPACE}" -e "${env}" >/dev/null 2>&1; then
-              echo "::notice::${env} has no vended account yet - ask your platform team to vend one against it"
+            if ! wf get terraformconnection "aws-${env}" -w "${WF_WORKSPACE}" -e "${env}" >/dev/null 2>&1; then
+              echo "::notice::${env} has no Terraform connection aws-${env} yet - ask your platform team to vend an account against it"
               continue
             fi
 
-            region=$(yq -r ".environments.\"${env}\".region" environments.yaml)
             wf deploy -f access/Wayfinder.yaml -i access \
               -w "${WF_WORKSPACE}" -e "${env}" \
-              --identity "${WF_WORKSPACE}/${env}/aws-${env}" \
-              --region "${region}" \
+              --connection "cloud=aws-${env}" \
               --non-interactive
           done
 

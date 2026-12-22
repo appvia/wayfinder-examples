@@ -64,9 +64,10 @@ The application templates carry that plan; this one does not.
   different availability zones. A VPC you already have works once it and its
   subnets carry these tags. The deploy fails unless exactly one VPC in the
   account and region carries the environment's tag.
-- **A cloud identity per environment**, `<workspace>/<environment>/aws-<environment>`
-  unless the repository's `WF_IDENTITY` variable names another, able to create
-  MSK clusters and EC2 security groups.
+- **A Terraform connection per environment**, to the account and region that hold
+  its VPC, able to create MSK clusters and EC2 security groups. Make one with
+  `wf connect terraform`. If an environment has more than one, the repository's
+  `WF_TERRAFORM_CONNECTION` variable names the one to use.
 
 ## Inputs
 
@@ -77,7 +78,6 @@ The application templates carry that plan; this one does not.
 | `previewEnvironment` | required | Where a pull request's dry run validates |
 | `developEnvironment` | required | Where a merge deploys |
 | `prodEnvironment` | required | Where a `v*` tag deploys |
-| `region` | `eu-west-2` | The AWS region, which must hold each environment's VPC |
 
 The three environments are pickers of the workspace's environments in the
 portal, with an option to create one. From the CLI, pass each with `--input` and
