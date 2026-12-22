@@ -17,6 +17,7 @@ dirs=(
   quickstart/aws/plans
   quickstart/azure/plans
   quickstart/azure-localaction/plans
+  migrate-from-v2/azure/plans
 )
 
 # shellcheck disable=SC2206 # WF_ARGS is deliberately word-split
