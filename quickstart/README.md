@@ -53,7 +53,7 @@ quickstart/
 ## Prerequisites
 
 - `wf` CLI, logged in (`wf login` — run `wf login --refresh` if a fresh tenant returns "Request denied")
-- Cloud credentials so `--apply` can create the connection: AWS (`aws configure`) or Azure (`az login`)
+- Your own sign-in to your cloud, so `wf connect terraform` can set up the connection: AWS (`aws configure`) or Azure (`az login`)
 - `git`, `curl`, `jq`
 
 ## Deploy
